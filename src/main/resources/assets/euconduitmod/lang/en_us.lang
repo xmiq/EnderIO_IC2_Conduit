@@ -1,4 +1,5 @@
 item.eu_conduit.name=Glass Cable Conduit
+item.euconduitmod.batbox_upgrade.name=BatBox Upgrade
 item.euconduitmod.lv_transformer_filter.name=LV Transformer Filter
 item.euconduitmod.mv_transformer_filter.name=MV Transformer Filter
 item.euconduitmod.hv_transformer_filter.name=HV Transformer Filter

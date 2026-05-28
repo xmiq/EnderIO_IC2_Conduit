@@ -36,6 +36,7 @@ public class EUConduitMod {
 
     public static final SimpleNetworkWrapper NETWORK = NetworkRegistry.INSTANCE.newSimpleChannel(MODID);
     public static final ItemEUConduit EU_CONDUIT_ITEM = new ItemEUConduit();
+    public static final ItemBatBoxUpgrade BATBOX_UPGRADE = new ItemBatBoxUpgrade();
     public static final ItemLVTransformerFilter LV_TRANSFORMER_FILTER = new ItemLVTransformerFilter();
     public static final ItemMVTransformerFilter MV_TRANSFORMER_FILTER = new ItemMVTransformerFilter();
     public static final ItemHVTransformerFilter HV_TRANSFORMER_FILTER = new ItemHVTransformerFilter();
@@ -61,6 +62,7 @@ public class EUConduitMod {
     @SubscribeEvent
     public static void registerItems(RegistryEvent.Register<Item> event) {
         event.getRegistry().register(EU_CONDUIT_ITEM);
+        event.getRegistry().register(BATBOX_UPGRADE);
         event.getRegistry().register(LV_TRANSFORMER_FILTER);
         event.getRegistry().register(MV_TRANSFORMER_FILTER);
         event.getRegistry().register(HV_TRANSFORMER_FILTER);
@@ -95,6 +97,21 @@ public class EUConduitMod {
         event.getRegistry().register(recipe);
 
         ItemStack lvTransformer = IC2Items.getItem("te", "lv_transformer");
+        ItemStack batBox = IC2Items.getItem("te", "batbox");
+        if (batBox != null && !batBox.isEmpty()) {
+            ResourceLocation batBoxName = new ResourceLocation(MODID, "batbox_upgrade");
+            ShapedOreRecipe batBoxRecipe = new ShapedOreRecipe(
+                batBoxName,
+                new ItemStack(BATBOX_UPGRADE),
+                " P ",
+                "PBP",
+                " P ",
+                'P', Items.PAPER,
+                'B', batBox);
+            batBoxRecipe.setRegistryName(batBoxName);
+            event.getRegistry().register(batBoxRecipe);
+        }
+
         if (lvTransformer != null && !lvTransformer.isEmpty()) {
             ResourceLocation filterName = new ResourceLocation(MODID, "lv_transformer_filter");
             ShapedOreRecipe filterRecipe = new ShapedOreRecipe(
@@ -172,8 +189,8 @@ public class EUConduitMod {
             ShapelessOreRecipe shapelessCombinedFilterRecipe = new ShapelessOreRecipe(
                 shapelessCombinedFilterName,
                 new ItemStack(LV_MV_TRANSFORMER_FILTER),
-                lvTransformer,
-                mvTransformer);
+                new ItemStack(LV_TRANSFORMER_FILTER),
+                new ItemStack(MV_TRANSFORMER_FILTER));
             shapelessCombinedFilterRecipe.setRegistryName(shapelessCombinedFilterName);
             event.getRegistry().register(shapelessCombinedFilterRecipe);
         }
@@ -196,8 +213,8 @@ public class EUConduitMod {
             ShapelessOreRecipe shapelessMvHvFilterRecipe = new ShapelessOreRecipe(
                 shapelessMvHvFilterName,
                 new ItemStack(MV_HV_TRANSFORMER_FILTER),
-                mvTransformer,
-                hvTransformer);
+                new ItemStack(MV_TRANSFORMER_FILTER),
+                new ItemStack(HV_TRANSFORMER_FILTER));
             shapelessMvHvFilterRecipe.setRegistryName(shapelessMvHvFilterName);
             event.getRegistry().register(shapelessMvHvFilterRecipe);
         }
@@ -222,9 +239,9 @@ public class EUConduitMod {
             ShapelessOreRecipe shapelessLvMvHvFilterRecipe = new ShapelessOreRecipe(
                 shapelessLvMvHvFilterName,
                 new ItemStack(LV_MV_HV_TRANSFORMER_FILTER),
-                lvTransformer,
-                mvTransformer,
-                hvTransformer);
+                new ItemStack(LV_TRANSFORMER_FILTER),
+                new ItemStack(MV_TRANSFORMER_FILTER),
+                new ItemStack(HV_TRANSFORMER_FILTER));
             shapelessLvMvHvFilterRecipe.setRegistryName(shapelessLvMvHvFilterName);
             event.getRegistry().register(shapelessLvMvHvFilterRecipe);
         }
@@ -247,8 +264,8 @@ public class EUConduitMod {
             ShapelessOreRecipe shapelessHvEvFilterRecipe = new ShapelessOreRecipe(
                 shapelessHvEvFilterName,
                 new ItemStack(HV_EV_TRANSFORMER_FILTER),
-                hvTransformer,
-                evTransformer);
+                new ItemStack(HV_TRANSFORMER_FILTER),
+                new ItemStack(EV_TRANSFORMER_FILTER));
             shapelessHvEvFilterRecipe.setRegistryName(shapelessHvEvFilterName);
             event.getRegistry().register(shapelessHvEvFilterRecipe);
         }
@@ -273,9 +290,9 @@ public class EUConduitMod {
             ShapelessOreRecipe shapelessMvHvEvFilterRecipe = new ShapelessOreRecipe(
                 shapelessMvHvEvFilterName,
                 new ItemStack(MV_HV_EV_TRANSFORMER_FILTER),
-                mvTransformer,
-                hvTransformer,
-                evTransformer);
+                new ItemStack(MV_TRANSFORMER_FILTER),
+                new ItemStack(HV_TRANSFORMER_FILTER),
+                new ItemStack(EV_TRANSFORMER_FILTER));
             shapelessMvHvEvFilterRecipe.setRegistryName(shapelessMvHvEvFilterName);
             event.getRegistry().register(shapelessMvHvEvFilterRecipe);
         }
@@ -301,10 +318,10 @@ public class EUConduitMod {
             ShapelessOreRecipe shapelessLvMvHvEvFilterRecipe = new ShapelessOreRecipe(
                 shapelessLvMvHvEvFilterName,
                 new ItemStack(LV_MV_HV_EV_TRANSFORMER_FILTER),
-                lvTransformer,
-                mvTransformer,
-                hvTransformer,
-                evTransformer);
+                new ItemStack(LV_TRANSFORMER_FILTER),
+                new ItemStack(MV_TRANSFORMER_FILTER),
+                new ItemStack(HV_TRANSFORMER_FILTER),
+                new ItemStack(EV_TRANSFORMER_FILTER));
             shapelessLvMvHvEvFilterRecipe.setRegistryName(shapelessLvMvHvEvFilterName);
             event.getRegistry().register(shapelessLvMvHvEvFilterRecipe);
         }
@@ -317,6 +334,10 @@ public class EUConduitMod {
             EU_CONDUIT_ITEM,
             0,
             new ModelResourceLocation(new ResourceLocation(MODID, "eu_conduit"), "inventory"));
+        ModelLoader.setCustomModelResourceLocation(
+            BATBOX_UPGRADE,
+            0,
+            new ModelResourceLocation(new ResourceLocation(MODID, "batbox_upgrade"), "inventory"));
         ModelLoader.setCustomModelResourceLocation(
             LV_TRANSFORMER_FILTER,
             0,
