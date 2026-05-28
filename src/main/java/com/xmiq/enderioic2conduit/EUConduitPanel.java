@@ -50,9 +50,13 @@ public class EUConduitPanel extends BaseSettingsPanel {
             new ItemStack(EUConduitMod.LV_TRANSFORMER_FILTER),
             new ItemStack(EUConduitMod.MV_TRANSFORMER_FILTER),
             new ItemStack(EUConduitMod.HV_TRANSFORMER_FILTER),
+            new ItemStack(EUConduitMod.EV_TRANSFORMER_FILTER),
             new ItemStack(EUConduitMod.LV_MV_TRANSFORMER_FILTER),
             new ItemStack(EUConduitMod.MV_HV_TRANSFORMER_FILTER),
-            new ItemStack(EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER));
+            new ItemStack(EUConduitMod.HV_EV_TRANSFORMER_FILTER),
+            new ItemStack(EUConduitMod.MV_HV_EV_TRANSFORMER_FILTER),
+            new ItemStack(EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER),
+            new ItemStack(EUConduitMod.LV_MV_HV_EV_TRANSFORMER_FILTER));
         NNList<ItemStack> extractSlots = new NNList<ItemStack>();
         gui.getContainer().createGhostSlots(gui.getGhostSlotHandler().getGhostSlots(), inputSlots, extractSlots, new NNList<ItemStack>());
         redstoneButton.onGuiInit();
