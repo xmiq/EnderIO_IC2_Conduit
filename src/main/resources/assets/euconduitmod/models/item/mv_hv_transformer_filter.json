@@ -1,0 +1,6 @@
+{
+  "parent": "item/generated",
+  "textures": {
+    "layer0": "euconduitmod:items/mv_hv_transformer_filter"
+  }
+}

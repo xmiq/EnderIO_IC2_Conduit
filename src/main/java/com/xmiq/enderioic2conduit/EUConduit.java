@@ -48,8 +48,7 @@ import net.minecraftforge.fml.relauncher.SideOnly;
 
 public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable, IFilterHolder<IFilter> {
 
-    private static final int INSERT_TRANSFORMER_SLOT = 0;
-    private static final int EXTRACT_TRANSFORMER_SLOT = 1;
+    private static final int TRANSFORMER_SLOT = 0;
     private static final IConduitTexture GLASS_CABLE_TEXTURE = new ConduitTexture(
         TextureRegistry.registerTexture(EUConduitMod.MODID + ":blocks/eu_glass_cable", false));
     private static final IConduitTexture WHITE_CORE_TEXTURE = new ConduitTexture(
@@ -67,6 +66,8 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     private final EnumMap<EnumFacing, Boolean> mvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> hvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> lvMvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
+    private final EnumMap<EnumFacing, Boolean> mvHvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
+    private final EnumMap<EnumFacing, Boolean> lvMvHvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private boolean addedToEnergyNet;
     private World energyNetWorld;
     private BlockPos energyNetPos;
@@ -270,20 +271,29 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     }
 
     private double getOutputVoltageForDirection(@Nonnull EnumFacing direction, double voltage) {
-        if (hasLvMvTransformerUpgrade(direction) && EnergyNet.instance != null && Double.compare(voltage, EnergyNet.instance.getPowerFromTier(3)) == 0) {
-            return EnergyNet.instance.getPowerFromTier(1);
+        if (EnergyNet.instance == null) {
+            return voltage;
         }
-        if (hasLvMvTransformerUpgrade(direction) && EnergyNet.instance != null && Double.compare(voltage, EnergyNet.instance.getPowerFromTier(2)) == 0) {
-            return EnergyNet.instance.getPowerFromTier(1);
+        double lvVoltage = EnergyNet.instance.getPowerFromTier(1);
+        double mvVoltage = EnergyNet.instance.getPowerFromTier(2);
+        double hvVoltage = EnergyNet.instance.getPowerFromTier(3);
+        if (hasLvMvHvTransformerUpgrade(direction) && Double.compare(voltage, hvVoltage) == 0) {
+            return lvVoltage;
         }
-        if (hasLvTransformerUpgrade(direction) && EnergyNet.instance != null && Double.compare(voltage, EnergyNet.instance.getPowerFromTier(2)) == 0) {
-            return EnergyNet.instance.getPowerFromTier(1);
+        if (hasMvHvTransformerUpgrade(direction) && Double.compare(voltage, hvVoltage) == 0) {
+            return mvVoltage;
         }
-        if (hasHvTransformerUpgrade(direction) && EnergyNet.instance != null && Double.compare(voltage, EnergyNet.instance.getPowerFromTier(3)) == 0) {
-            return EnergyNet.instance.getPowerFromTier(2);
+        if (hasLvMvTransformerUpgrade(direction) && Double.compare(voltage, mvVoltage) == 0) {
+            return lvVoltage;
         }
-        if (hasMvTransformerUpgrade(direction) && EnergyNet.instance != null && Double.compare(voltage, EnergyNet.instance.getPowerFromTier(3)) == 0) {
-            return EnergyNet.instance.getPowerFromTier(2);
+        if (hasLvTransformerUpgrade(direction) && Double.compare(voltage, mvVoltage) == 0) {
+            return lvVoltage;
+        }
+        if (hasHvTransformerUpgrade(direction) && Double.compare(voltage, hvVoltage) == 0) {
+            return mvVoltage;
+        }
+        if (hasMvTransformerUpgrade(direction) && Double.compare(voltage, hvVoltage) == 0) {
+            return mvVoltage;
         }
         return voltage;
     }
@@ -302,6 +312,14 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
 
     public boolean hasLvMvTransformerUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(lvMvTransformerUpgrades.get(direction));
+    }
+
+    public boolean hasMvHvTransformerUpgrade(@Nonnull EnumFacing direction) {
+        return Boolean.TRUE.equals(mvHvTransformerUpgrades.get(direction));
+    }
+
+    public boolean hasLvMvHvTransformerUpgrade(@Nonnull EnumFacing direction) {
+        return Boolean.TRUE.equals(lvMvHvTransformerUpgrades.get(direction));
     }
 
     public void setLvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
@@ -344,6 +362,26 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    public void setMvHvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
+        if (enabled) {
+            mvHvTransformerUpgrades.put(direction, Boolean.TRUE);
+        } else {
+            mvHvTransformerUpgrades.remove(direction);
+        }
+        updateMachineVoltageCache(direction);
+        setClientStateDirty();
+    }
+
+    public void setLvMvHvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
+        if (enabled) {
+            lvMvHvTransformerUpgrades.put(direction, Boolean.TRUE);
+        } else {
+            lvMvHvTransformerUpgrades.remove(direction);
+        }
+        updateMachineVoltageCache(direction);
+        setClientStateDirty();
+    }
+
     @Override
     @Nullable
     public IFilter getFilter(int filterIndex, int directionIndex) {
@@ -357,16 +395,22 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     @Override
     @Nonnull
     public ItemStack getFilterStack(int filterIndex, EnumFacing direction) {
-        if (filterIndex == EXTRACT_TRANSFORMER_SLOT && hasLvMvTransformerUpgrade(direction)) {
+        if (filterIndex == TRANSFORMER_SLOT && hasLvMvHvTransformerUpgrade(direction)) {
+            return new ItemStack(EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER);
+        }
+        if (filterIndex == TRANSFORMER_SLOT && hasMvHvTransformerUpgrade(direction)) {
+            return new ItemStack(EUConduitMod.MV_HV_TRANSFORMER_FILTER);
+        }
+        if (filterIndex == TRANSFORMER_SLOT && hasLvMvTransformerUpgrade(direction)) {
             return new ItemStack(EUConduitMod.LV_MV_TRANSFORMER_FILTER);
         }
-        if (filterIndex == EXTRACT_TRANSFORMER_SLOT && hasMvTransformerUpgrade(direction)) {
+        if (filterIndex == TRANSFORMER_SLOT && hasMvTransformerUpgrade(direction)) {
             return new ItemStack(EUConduitMod.MV_TRANSFORMER_FILTER);
         }
-        if (filterIndex == EXTRACT_TRANSFORMER_SLOT && hasHvTransformerUpgrade(direction)) {
+        if (filterIndex == TRANSFORMER_SLOT && hasHvTransformerUpgrade(direction)) {
             return new ItemStack(EUConduitMod.HV_TRANSFORMER_FILTER);
         }
-        if (filterIndex == EXTRACT_TRANSFORMER_SLOT && hasLvTransformerUpgrade(direction)) {
+        if (filterIndex == TRANSFORMER_SLOT && hasLvTransformerUpgrade(direction)) {
             return new ItemStack(EUConduitMod.LV_TRANSFORMER_FILTER);
         }
         return ItemStack.EMPTY;
@@ -374,30 +418,34 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
 
     @Override
     public void setFilterStack(int filterIndex, EnumFacing direction, @Nonnull ItemStack stack) {
-        if (filterIndex == EXTRACT_TRANSFORMER_SLOT) {
+        if (filterIndex == TRANSFORMER_SLOT) {
             setLvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER);
             setMvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_TRANSFORMER_FILTER);
             setHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.HV_TRANSFORMER_FILTER);
             setLvMvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_MV_TRANSFORMER_FILTER);
+            setMvHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_HV_TRANSFORMER_FILTER);
+            setLvMvHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER);
         }
     }
 
     @Override
     public int getInputFilterIndex() {
-        return INSERT_TRANSFORMER_SLOT;
+        return TRANSFORMER_SLOT;
     }
 
     @Override
     public int getOutputFilterIndex() {
-        return EXTRACT_TRANSFORMER_SLOT;
+        return TRANSFORMER_SLOT;
     }
 
     @Override
     public boolean isFilterUpgradeAccepted(@Nonnull ItemStack stack, boolean isInput) {
-        return !isInput && (stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER
+        return isInput && (stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER
             || stack.getItem() == EUConduitMod.MV_TRANSFORMER_FILTER
             || stack.getItem() == EUConduitMod.HV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.LV_MV_TRANSFORMER_FILTER);
+            || stack.getItem() == EUConduitMod.LV_MV_TRANSFORMER_FILTER
+            || stack.getItem() == EUConduitMod.MV_HV_TRANSFORMER_FILTER
+            || stack.getItem() == EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER);
     }
 
     private void enforceOutputVoltageSafety() {
@@ -449,6 +497,12 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             if (hasLvMvTransformerUpgrade(dir)) {
                 drops.add(new ItemStack(EUConduitMod.LV_MV_TRANSFORMER_FILTER));
             }
+            if (hasMvHvTransformerUpgrade(dir)) {
+                drops.add(new ItemStack(EUConduitMod.MV_HV_TRANSFORMER_FILTER));
+            }
+            if (hasLvMvHvTransformerUpgrade(dir)) {
+                drops.add(new ItemStack(EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER));
+            }
         }
         return drops;
     }
@@ -468,12 +522,14 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
 
         World world = getBundle().getBundleworld();
         BlockPos pos = getBundle().getLocation().offset(direction);
-        IEnergyTile energyTile = EnergyNet.instance == null ? null : EnergyNet.instance.getSubTile(world, pos);
-        if (energyTile == null && EnergyNet.instance != null) {
-            energyTile = EnergyNet.instance.getTile(world, pos);
-        }
-        if (energyTile instanceof IEnergyAcceptor || energyTile instanceof IEnergyEmitter) {
-            return true;
+        if (!world.isRemote && EnergyNet.instance != null) {
+            IEnergyTile energyTile = EnergyNet.instance.getSubTile(world, pos);
+            if (energyTile == null) {
+                energyTile = EnergyNet.instance.getTile(world, pos);
+            }
+            if (energyTile instanceof IEnergyAcceptor || energyTile instanceof IEnergyEmitter) {
+                return true;
+            }
         }
 
         TileEntity tile = world.getTileEntity(pos);
@@ -580,6 +636,12 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             if (hasLvMvTransformerUpgrade(dir)) {
                 nbtRoot.setBoolean("euLvMvTransformer." + dir.name(), true);
             }
+            if (hasMvHvTransformerUpgrade(dir)) {
+                nbtRoot.setBoolean("euMvHvTransformer." + dir.name(), true);
+            }
+            if (hasLvMvHvTransformerUpgrade(dir)) {
+                nbtRoot.setBoolean("euLvMvHvTransformer." + dir.name(), true);
+            }
         }
     }
 
@@ -595,6 +657,8 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         mvTransformerUpgrades.clear();
         hvTransformerUpgrades.clear();
         lvMvTransformerUpgrades.clear();
+        mvHvTransformerUpgrades.clear();
+        lvMvHvTransformerUpgrades.clear();
         for (EnumFacing dir : EnumFacing.VALUES) {
             String key = "euRsMode." + dir.name();
             if (nbtRoot.hasKey(key)) {
@@ -631,6 +695,14 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             String lvMvTransformerKey = "euLvMvTransformer." + dir.name();
             if (nbtRoot.getBoolean(lvMvTransformerKey)) {
                 lvMvTransformerUpgrades.put(dir, Boolean.TRUE);
+            }
+            String mvHvTransformerKey = "euMvHvTransformer." + dir.name();
+            if (nbtRoot.getBoolean(mvHvTransformerKey)) {
+                mvHvTransformerUpgrades.put(dir, Boolean.TRUE);
+            }
+            String lvMvHvTransformerKey = "euLvMvHvTransformer." + dir.name();
+            if (nbtRoot.getBoolean(lvMvHvTransformerKey)) {
+                lvMvHvTransformerUpgrades.put(dir, Boolean.TRUE);
             }
         }
     }

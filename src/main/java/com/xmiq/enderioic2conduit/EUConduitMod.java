@@ -40,6 +40,8 @@ public class EUConduitMod {
     public static final ItemMVTransformerFilter MV_TRANSFORMER_FILTER = new ItemMVTransformerFilter();
     public static final ItemHVTransformerFilter HV_TRANSFORMER_FILTER = new ItemHVTransformerFilter();
     public static final ItemLVMVTransformerFilter LV_MV_TRANSFORMER_FILTER = new ItemLVMVTransformerFilter();
+    public static final ItemMVHVTransformerFilter MV_HV_TRANSFORMER_FILTER = new ItemMVHVTransformerFilter();
+    public static final ItemLVMVHVTransformerFilter LV_MV_HV_TRANSFORMER_FILTER = new ItemLVMVHVTransformerFilter();
 
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
@@ -59,6 +61,8 @@ public class EUConduitMod {
         event.getRegistry().register(MV_TRANSFORMER_FILTER);
         event.getRegistry().register(HV_TRANSFORMER_FILTER);
         event.getRegistry().register(LV_MV_TRANSFORMER_FILTER);
+        event.getRegistry().register(MV_HV_TRANSFORMER_FILTER);
+        event.getRegistry().register(LV_MV_HV_TRANSFORMER_FILTER);
     }
 
     @SubscribeEvent
@@ -150,6 +154,57 @@ public class EUConduitMod {
             shapelessCombinedFilterRecipe.setRegistryName(shapelessCombinedFilterName);
             event.getRegistry().register(shapelessCombinedFilterRecipe);
         }
+
+        if (mvTransformer != null && !mvTransformer.isEmpty() && hvTransformer != null && !hvTransformer.isEmpty()) {
+            ResourceLocation mvHvFilterName = new ResourceLocation(MODID, "mv_hv_transformer_filter");
+            ShapedOreRecipe mvHvFilterRecipe = new ShapedOreRecipe(
+                mvHvFilterName,
+                new ItemStack(MV_HV_TRANSFORMER_FILTER),
+                "PMP",
+                "PHP",
+                " P ",
+                'P', Items.PAPER,
+                'M', mvTransformer,
+                'H', hvTransformer);
+            mvHvFilterRecipe.setRegistryName(mvHvFilterName);
+            event.getRegistry().register(mvHvFilterRecipe);
+
+            ResourceLocation shapelessMvHvFilterName = new ResourceLocation(MODID, "mv_hv_transformer_filter_shapeless");
+            ShapelessOreRecipe shapelessMvHvFilterRecipe = new ShapelessOreRecipe(
+                shapelessMvHvFilterName,
+                new ItemStack(MV_HV_TRANSFORMER_FILTER),
+                mvTransformer,
+                hvTransformer);
+            shapelessMvHvFilterRecipe.setRegistryName(shapelessMvHvFilterName);
+            event.getRegistry().register(shapelessMvHvFilterRecipe);
+        }
+
+        if (lvTransformer != null && !lvTransformer.isEmpty() && mvTransformer != null && !mvTransformer.isEmpty()
+            && hvTransformer != null && !hvTransformer.isEmpty()) {
+            ResourceLocation lvMvHvFilterName = new ResourceLocation(MODID, "lv_mv_hv_transformer_filter");
+            ShapedOreRecipe lvMvHvFilterRecipe = new ShapedOreRecipe(
+                lvMvHvFilterName,
+                new ItemStack(LV_MV_HV_TRANSFORMER_FILTER),
+                "PLP",
+                "PMP",
+                "PHP",
+                'P', Items.PAPER,
+                'L', lvTransformer,
+                'M', mvTransformer,
+                'H', hvTransformer);
+            lvMvHvFilterRecipe.setRegistryName(lvMvHvFilterName);
+            event.getRegistry().register(lvMvHvFilterRecipe);
+
+            ResourceLocation shapelessLvMvHvFilterName = new ResourceLocation(MODID, "lv_mv_hv_transformer_filter_shapeless");
+            ShapelessOreRecipe shapelessLvMvHvFilterRecipe = new ShapelessOreRecipe(
+                shapelessLvMvHvFilterName,
+                new ItemStack(LV_MV_HV_TRANSFORMER_FILTER),
+                lvTransformer,
+                mvTransformer,
+                hvTransformer);
+            shapelessLvMvHvFilterRecipe.setRegistryName(shapelessLvMvHvFilterName);
+            event.getRegistry().register(shapelessLvMvHvFilterRecipe);
+        }
     }
 
     @SideOnly(Side.CLIENT)
@@ -175,5 +230,13 @@ public class EUConduitMod {
             LV_MV_TRANSFORMER_FILTER,
             0,
             new ModelResourceLocation(new ResourceLocation(MODID, "lv_mv_transformer_filter"), "inventory"));
+        ModelLoader.setCustomModelResourceLocation(
+            MV_HV_TRANSFORMER_FILTER,
+            0,
+            new ModelResourceLocation(new ResourceLocation(MODID, "mv_hv_transformer_filter"), "inventory"));
+        ModelLoader.setCustomModelResourceLocation(
+            LV_MV_HV_TRANSFORMER_FILTER,
+            0,
+            new ModelResourceLocation(new ResourceLocation(MODID, "lv_mv_hv_transformer_filter"), "inventory"));
     }
 }
