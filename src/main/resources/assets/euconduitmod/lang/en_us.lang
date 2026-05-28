@@ -1,0 +1,7 @@
+item.eu_conduit.name=Glass Cable Conduit
+item.euconduitmod.lv_transformer_filter.name=LV Transformer Filter
+item.euconduitmod.mv_transformer_filter.name=MV Transformer Filter
+item.euconduitmod.hv_transformer_filter.name=HV Transformer Filter
+item.euconduitmod.lv_mv_transformer_filter.name=LV/MV Transformer Filter
+enderio.eu_conduit.name=Glass Cable Conduit
+enderio.euconduit.name=Glass Cable Conduit
