@@ -64,6 +64,7 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     private final EnumMap<EnumFacing, String> sourceNames = new EnumMap<EnumFacing, String>(EnumFacing.class);
     private final EnumMap<EnumFacing, Double> transferVoltages = new EnumMap<EnumFacing, Double>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> batBoxUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
+    private final EnumMap<EnumFacing, Boolean> cesuUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> lvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> mvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> hvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
@@ -309,11 +310,18 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         if (hasBatBoxUpgrade(direction) && Double.compare(transformedVoltage, lvVoltage) == 0) {
             return lvVoltage;
         }
+        if (hasCESUUpgrade(direction) && Double.compare(transformedVoltage, mvVoltage) == 0) {
+            return mvVoltage;
+        }
         return transformedVoltage;
     }
 
     public boolean hasBatBoxUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(batBoxUpgrades.get(direction));
+    }
+
+    public boolean hasCESUUpgrade(@Nonnull EnumFacing direction) {
+        return Boolean.TRUE.equals(cesuUpgrades.get(direction));
     }
 
     public boolean hasLvTransformerUpgrade(@Nonnull EnumFacing direction) {
@@ -361,6 +369,16 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             batBoxUpgrades.put(direction, Boolean.TRUE);
         } else {
             batBoxUpgrades.remove(direction);
+        }
+        updateMachineVoltageCache(direction);
+        setClientStateDirty();
+    }
+
+    public void setCESUUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
+        if (enabled) {
+            cesuUpgrades.put(direction, Boolean.TRUE);
+        } else {
+            cesuUpgrades.remove(direction);
         }
         updateMachineVoltageCache(direction);
         setClientStateDirty();
@@ -482,6 +500,15 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         if (filterIndex == ENERGY_UPGRADE_SLOT && hasBatBoxUpgrade(direction)) {
             return new ItemStack(EUConduitMod.BATBOX_UPGRADE);
         }
+        if (filterIndex == ENERGY_UPGRADE_SLOT && hasCESUUpgrade(direction)) {
+            return new ItemStack(EUConduitMod.CESU_UPGRADE);
+        }
+        if (filterIndex == TRANSFORMER_UPGRADE_SLOT && hasBatBoxUpgrade(direction)) {
+            return new ItemStack(EUConduitMod.BATBOX_UPGRADE);
+        }
+        if (filterIndex == TRANSFORMER_UPGRADE_SLOT && hasCESUUpgrade(direction)) {
+            return new ItemStack(EUConduitMod.CESU_UPGRADE);
+        }
         if (filterIndex == TRANSFORMER_UPGRADE_SLOT && hasLvMvHvEvTransformerUpgrade(direction)) {
             return new ItemStack(EUConduitMod.LV_MV_HV_EV_TRANSFORMER_FILTER);
         }
@@ -519,8 +546,11 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     public void setFilterStack(int filterIndex, EnumFacing direction, @Nonnull ItemStack stack) {
         if (filterIndex == ENERGY_UPGRADE_SLOT) {
             setBatBoxUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.BATBOX_UPGRADE);
+            setCESUUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.CESU_UPGRADE);
         }
         if (filterIndex == TRANSFORMER_UPGRADE_SLOT) {
+            setBatBoxUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.BATBOX_UPGRADE);
+            setCESUUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.CESU_UPGRADE);
             setLvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER);
             setMvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_TRANSFORMER_FILTER);
             setHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.HV_TRANSFORMER_FILTER);
@@ -547,9 +577,11 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     @Override
     public boolean isFilterUpgradeAccepted(@Nonnull ItemStack stack, boolean isInput) {
         if (isInput) {
-            return stack.getItem() == EUConduitMod.BATBOX_UPGRADE;
+            return false;
         }
-        return stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER
+        return stack.getItem() == EUConduitMod.BATBOX_UPGRADE
+            || stack.getItem() == EUConduitMod.CESU_UPGRADE
+            || stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER
             || stack.getItem() == EUConduitMod.MV_TRANSFORMER_FILTER
             || stack.getItem() == EUConduitMod.HV_TRANSFORMER_FILTER
             || stack.getItem() == EUConduitMod.EV_TRANSFORMER_FILTER
@@ -600,6 +632,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         for (EnumFacing dir : EnumFacing.VALUES) {
             if (hasBatBoxUpgrade(dir)) {
                 drops.add(new ItemStack(EUConduitMod.BATBOX_UPGRADE));
+            }
+            if (hasCESUUpgrade(dir)) {
+                drops.add(new ItemStack(EUConduitMod.CESU_UPGRADE));
             }
             if (hasLvTransformerUpgrade(dir)) {
                 drops.add(new ItemStack(EUConduitMod.LV_TRANSFORMER_FILTER));
@@ -755,6 +790,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             if (hasBatBoxUpgrade(dir)) {
                 nbtRoot.setBoolean("euBatBox." + dir.name(), true);
             }
+            if (hasCESUUpgrade(dir)) {
+                nbtRoot.setBoolean("euCESU." + dir.name(), true);
+            }
             if (hasLvTransformerUpgrade(dir)) {
                 nbtRoot.setBoolean("euLvTransformer." + dir.name(), true);
             }
@@ -797,6 +835,7 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         sourceNames.clear();
         transferVoltages.clear();
         batBoxUpgrades.clear();
+        cesuUpgrades.clear();
         lvTransformerUpgrades.clear();
         mvTransformerUpgrades.clear();
         hvTransformerUpgrades.clear();
@@ -831,6 +870,10 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             String batBoxKey = "euBatBox." + dir.name();
             if (nbtRoot.getBoolean(batBoxKey)) {
                 batBoxUpgrades.put(dir, Boolean.TRUE);
+            }
+            String cesuKey = "euCESU." + dir.name();
+            if (nbtRoot.getBoolean(cesuKey)) {
+                cesuUpgrades.put(dir, Boolean.TRUE);
             }
             String lvTransformerKey = "euLvTransformer." + dir.name();
             if (nbtRoot.getBoolean(lvTransformerKey)) {

@@ -46,9 +46,10 @@ public class EUConduitPanel extends BaseSettingsPanel {
     protected void initCustomOptions() {
         super.initCustomOptions();
         gui.getContainer().setInOutSlotsVisible(true, false, conduit);
-        NNList<ItemStack> inputSlots = new NNList<ItemStack>(
-            new ItemStack(EUConduitMod.BATBOX_UPGRADE));
+        NNList<ItemStack> inputSlots = new NNList<ItemStack>();
         NNList<ItemStack> extractSlots = new NNList<ItemStack>(
+            new ItemStack(EUConduitMod.BATBOX_UPGRADE),
+            new ItemStack(EUConduitMod.CESU_UPGRADE),
             new ItemStack(EUConduitMod.LV_TRANSFORMER_FILTER),
             new ItemStack(EUConduitMod.MV_TRANSFORMER_FILTER),
             new ItemStack(EUConduitMod.HV_TRANSFORMER_FILTER),

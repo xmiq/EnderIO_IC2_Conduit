@@ -37,6 +37,7 @@ public class EUConduitMod {
     public static final SimpleNetworkWrapper NETWORK = NetworkRegistry.INSTANCE.newSimpleChannel(MODID);
     public static final ItemEUConduit EU_CONDUIT_ITEM = new ItemEUConduit();
     public static final ItemBatBoxUpgrade BATBOX_UPGRADE = new ItemBatBoxUpgrade();
+    public static final ItemCESUUpgrade CESU_UPGRADE = new ItemCESUUpgrade();
     public static final ItemLVTransformerFilter LV_TRANSFORMER_FILTER = new ItemLVTransformerFilter();
     public static final ItemMVTransformerFilter MV_TRANSFORMER_FILTER = new ItemMVTransformerFilter();
     public static final ItemHVTransformerFilter HV_TRANSFORMER_FILTER = new ItemHVTransformerFilter();
@@ -63,6 +64,7 @@ public class EUConduitMod {
     public static void registerItems(RegistryEvent.Register<Item> event) {
         event.getRegistry().register(EU_CONDUIT_ITEM);
         event.getRegistry().register(BATBOX_UPGRADE);
+        event.getRegistry().register(CESU_UPGRADE);
         event.getRegistry().register(LV_TRANSFORMER_FILTER);
         event.getRegistry().register(MV_TRANSFORMER_FILTER);
         event.getRegistry().register(HV_TRANSFORMER_FILTER);
@@ -110,6 +112,21 @@ public class EUConduitMod {
                 'B', batBox);
             batBoxRecipe.setRegistryName(batBoxName);
             event.getRegistry().register(batBoxRecipe);
+        }
+
+        ItemStack cesu = IC2Items.getItem("te", "cesu");
+        if (cesu != null && !cesu.isEmpty()) {
+            ResourceLocation cesuName = new ResourceLocation(MODID, "cesu_upgrade");
+            ShapedOreRecipe cesuRecipe = new ShapedOreRecipe(
+                cesuName,
+                new ItemStack(CESU_UPGRADE),
+                " P ",
+                "PCP",
+                " P ",
+                'P', Items.PAPER,
+                'C', cesu);
+            cesuRecipe.setRegistryName(cesuName);
+            event.getRegistry().register(cesuRecipe);
         }
 
         if (lvTransformer != null && !lvTransformer.isEmpty()) {
@@ -338,6 +355,10 @@ public class EUConduitMod {
             BATBOX_UPGRADE,
             0,
             new ModelResourceLocation(new ResourceLocation(MODID, "batbox_upgrade"), "inventory"));
+        ModelLoader.setCustomModelResourceLocation(
+            CESU_UPGRADE,
+            0,
+            new ModelResourceLocation(new ResourceLocation(MODID, "cesu_upgrade"), "inventory"));
         ModelLoader.setCustomModelResourceLocation(
             LV_TRANSFORMER_FILTER,
             0,
