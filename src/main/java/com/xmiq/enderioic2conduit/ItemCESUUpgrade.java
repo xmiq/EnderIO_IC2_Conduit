@@ -16,41 +16,65 @@ import net.minecraft.creativetab.CreativeTabs;
 import net.minecraft.item.Item;
 import net.minecraft.util.ResourceLocation;
 
+/**
+ * Item shown in inventories for the CESU storage upgrade.
+ */
 public class ItemCESUUpgrade extends ItemFunctionUpgrade {
 
+    /**
+     * Creates the item, assigns it to the Misc creative tab, and limits stacks to 16 like BatBox upgrades.
+     */
     public ItemCESUUpgrade() {
         super(CESUUpgradeObject.INSTANCE, FunctionUpgrade.INVENTORY_PANEL);
         setCreativeTab(CreativeTabs.MISC);
         setMaxStackSize(16);
     }
 
+    /**
+     * Minimal EnderIO mod-object metadata needed by ItemFunctionUpgrade.
+     */
     private enum CESUUpgradeObject implements IModObjectBase {
         INSTANCE;
 
+        /**
+         * Returns the translation key prefix used by lang files for the item name.
+         */
         @Override
         @Nonnull
         public String getUnlocalisedName() {
             return EUConduitMod.MODID + ".cesu_upgrade";
         }
 
+        /**
+         * Returns the registry ID Forge uses to identify this item.
+         */
         @Override
         @Nonnull
         public ResourceLocation getRegistryName() {
             return new ResourceLocation(EUConduitMod.MODID, "cesu_upgrade");
         }
 
+        /**
+         * This item does not create a tile entity, so EnderIO gets null here.
+         */
         @Override
         @Nullable
         public IModTileEntity getTileEntity() {
             return null;
         }
 
+        /**
+         * This mod object is an item only, so it does not create a block.
+         */
         @Override
         @Nonnull
         public Function<IModObject, Block> getBlockCreator() {
             return modObject -> null;
         }
 
+        /**
+         * The item instance is constructed directly in EUConduitMod, so EnderIO does not create it here.
+         */
         @Override
         @Nonnull
         public BiFunction<IModObject, Block, Item> getItemCreator() {

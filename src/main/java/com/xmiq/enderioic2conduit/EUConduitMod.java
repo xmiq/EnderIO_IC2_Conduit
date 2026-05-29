@@ -30,14 +30,22 @@ import net.minecraftforge.oredict.ShapelessOreRecipe;
     dependencies = "required-after:enderio;required-after:enderioconduits;required-after:ic2")
 @EventBusSubscriber(modid = EUConduitMod.MODID)
 public class EUConduitMod {
+    // Forge mod ID used in registries, resource paths, model paths, and language keys.
     public static final String MODID = "euconduitmod";
+    // Human-readable mod name shown by Forge.
     public static final String NAME = "EU Conduit Mod";
+    // Mod version shown by Forge.
     public static final String VERSION = "1.0";
 
+    // Network channel used for tiny GUI-to-server packets.
     public static final SimpleNetworkWrapper NETWORK = NetworkRegistry.INSTANCE.newSimpleChannel(MODID);
+    // Item form of the placeable EU conduit.
     public static final ItemEUConduit EU_CONDUIT_ITEM = new ItemEUConduit();
+    // Storage upgrade that allows LV BatBox-level output behavior.
     public static final ItemBatBoxUpgrade BATBOX_UPGRADE = new ItemBatBoxUpgrade();
+    // Storage upgrade that allows MV CESU-level output behavior.
     public static final ItemCESUUpgrade CESU_UPGRADE = new ItemCESUUpgrade();
+    // Individual and combined transformer filter items used by the extract-side filter slot.
     public static final ItemLVTransformerFilter LV_TRANSFORMER_FILTER = new ItemLVTransformerFilter();
     public static final ItemMVTransformerFilter MV_TRANSFORMER_FILTER = new ItemMVTransformerFilter();
     public static final ItemHVTransformerFilter HV_TRANSFORMER_FILTER = new ItemHVTransformerFilter();
@@ -49,6 +57,9 @@ public class EUConduitMod {
     public static final ItemLVMVHVTransformerFilter LV_MV_HV_TRANSFORMER_FILTER = new ItemLVMVHVTransformerFilter();
     public static final ItemLVMVHVEVTransformerFilter LV_MV_HV_EV_TRANSFORMER_FILTER = new ItemLVMVHVEVTransformerFilter();
 
+    /**
+     * Forge pre-initialization hook; registers the conduit type and server packet handlers.
+     */
     @Mod.EventHandler
     public void preInit(FMLPreInitializationEvent event) {
         ItemEUConduit.registerConduitType();
@@ -56,10 +67,16 @@ public class EUConduitMod {
         NETWORK.registerMessage(PacketEURefreshPanel.Handler.class, PacketEURefreshPanel.class, 1, Side.SERVER);
     }
 
+    /**
+     * Forge initialization hook kept for future setup; this mod currently needs no init work.
+     */
     @Mod.EventHandler
     public void init(FMLInitializationEvent event) {
     }
 
+    /**
+     * Forge registry event that makes every item known to the game.
+     */
     @SubscribeEvent
     public static void registerItems(RegistryEvent.Register<Item> event) {
         event.getRegistry().register(EU_CONDUIT_ITEM);
@@ -77,6 +94,9 @@ public class EUConduitMod {
         event.getRegistry().register(LV_MV_HV_EV_TRANSFORMER_FILTER);
     }
 
+    /**
+     * Forge registry event that creates crafting recipes when the required IC2 items exist.
+     */
     @SubscribeEvent
     public static void registerRecipes(RegistryEvent.Register<IRecipe> event) {
         ItemStack glassCable = IC2Items.getItem("cable", "type:glass,insulation:0");
@@ -344,6 +364,9 @@ public class EUConduitMod {
         }
     }
 
+    /**
+     * Client-side model registry event that links each item to its inventory model JSON.
+     */
     @SideOnly(Side.CLIENT)
     @SubscribeEvent
     public static void registerModels(ModelRegistryEvent event) {

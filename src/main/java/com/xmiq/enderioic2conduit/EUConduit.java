@@ -46,23 +46,39 @@ import net.minecraftforge.common.capabilities.Capability;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
 
+/**
+ * EnderIO conduit implementation that also acts as an IC2 energy tile.
+ */
 public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable, IFilterHolder<IFilter> {
 
+    // EnderIO's input filter slot is reused as the storage-upgrade slot.
     private static final int ENERGY_UPGRADE_SLOT = 0;
+    // EnderIO's output filter slot is reused as the transformer-filter slot.
     private static final int TRANSFORMER_UPGRADE_SLOT = 1;
+    // Texture used for the conduit side pieces in the world.
     private static final IConduitTexture GLASS_CABLE_TEXTURE = new ConduitTexture(
         TextureRegistry.registerTexture(EUConduitMod.MODID + ":blocks/eu_glass_cable", false));
+    // Texture used for the conduit center core in the world.
     private static final IConduitTexture WHITE_CORE_TEXTURE = new ConduitTexture(
         TextureRegistry.registerTexture(EUConduitMod.MODID + ":blocks/eu_conduit_core", false), ConduitTexture.core(0));
+    // IC2 cable loss copied from glass cable behavior.
     private static final double GLASS_CABLE_LOSS = 0.025D;
+    // Maximum packet this conduit reports to IC2 as safe.
     private static final double GLASS_CABLE_MAX_PACKET = 8192D;
 
+    // EnderIO network object that groups connected EU conduits together.
     private EUConduitNetwork network;
+    // Per-side redstone modes; missing values mean the default IGNORE mode.
     private final EnumMap<EnumFacing, RedstoneControlMode> rsModes = new EnumMap<EnumFacing, RedstoneControlMode>(EnumFacing.class);
+    // Cached voltage limit of the adjacent machine on each side, used by the client tooltip.
     private final EnumMap<EnumFacing, Double> machineVoltageLimits = new EnumMap<EnumFacing, Double>(EnumFacing.class);
+    // Cached highest source voltage feeding the conduit network for each output side.
     private final EnumMap<EnumFacing, Double> sourceVoltages = new EnumMap<EnumFacing, Double>(EnumFacing.class);
+    // Cached display name of the strongest detected source for each output side.
     private final EnumMap<EnumFacing, String> sourceNames = new EnumMap<EnumFacing, String>(EnumFacing.class);
+    // Cached voltage that this side will output after storage upgrades and transformer filters.
     private final EnumMap<EnumFacing, Double> transferVoltages = new EnumMap<EnumFacing, Double>(EnumFacing.class);
+    // These upgrades are stored as per-side flags; the item slot only chooses which flag is active.
     private final EnumMap<EnumFacing, Boolean> batBoxUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> cesuUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> lvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
@@ -75,44 +91,71 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     private final EnumMap<EnumFacing, Boolean> mvHvEvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> lvMvHvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> lvMvHvEvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
+    // True after this conduit has been registered with IC2's EnergyNet.
     private boolean addedToEnergyNet;
+    // World remembered for safe EnergyNet unload calls.
     private World energyNetWorld;
+    // Block position remembered for IC2's ILocatable implementation.
     private BlockPos energyNetPos;
 
+    /**
+     * IC2 calls this to ask whether energy may enter from a neighboring emitter on this side.
+     */
     @Override
     public boolean acceptsEnergyFrom(IEnergyEmitter emitter, EnumFacing side) {
         return side == null || getConnectionMode(side).acceptsInput() && isRedstoneEnabled(side);
     }
 
+    /**
+     * IC2 calls this to ask whether energy may leave toward a neighboring acceptor on this side.
+     */
     @Override
     public boolean emitsEnergyTo(IEnergyAcceptor receiver, EnumFacing side) {
         return side == null || getConnectionMode(side).acceptsOutput() && isRedstoneEnabled(side);
     }
 
+    /**
+     * IC2 cable API value for energy lost per block.
+     */
     @Override
     public double getConductionLoss() {
         return GLASS_CABLE_LOSS;
     }
 
+    /**
+     * IC2 cable API value for how much insulation can absorb before failing.
+     */
     @Override
     public double getInsulationEnergyAbsorption() {
         return GLASS_CABLE_MAX_PACKET;
     }
 
+    /**
+     * IC2 cable API value for insulation breakdown voltage.
+     */
     @Override
     public double getInsulationBreakdownEnergy() {
         return GLASS_CABLE_MAX_PACKET;
     }
 
+    /**
+     * IC2 cable API value for conductor breakdown voltage.
+     */
     @Override
     public double getConductorBreakdownEnergy() {
         return GLASS_CABLE_MAX_PACKET;
     }
 
+    /**
+     * Returns the conduit base output voltage before side-specific transformer logic is applied.
+     */
     public double getOutputVoltage() {
         return GLASS_CABLE_MAX_PACKET;
     }
 
+    /**
+     * Reads the live IC2 EnergyNet voltage for this conduit, returning zero if IC2 cannot answer safely.
+     */
     public double getTransferVoltage() {
         if (EnergyNet.instance == null) {
             return 0D;
@@ -125,10 +168,16 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         }
     }
 
+    /**
+     * Returns the strongest source voltage currently feeding the whole connected conduit network.
+     */
     public double getNetworkSourceVoltage() {
         return getNetworkSourceInfo().voltage;
     }
 
+    /**
+     * Scans every conduit in the EnderIO network and finds the strongest connected IC2 source.
+     */
     private SourceInfo getNetworkSourceInfo() {
         if (EnergyNet.instance == null || getBundle().getBundleworld().isRemote) {
             return SourceInfo.NONE;
@@ -148,6 +197,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return sourceInfo;
     }
 
+    /**
+     * Finds the strongest IC2 source directly connected to this conduit block.
+     */
     private SourceInfo getLocalSourceInfo() {
         SourceInfo sourceInfo = SourceInfo.NONE;
         for (EnumFacing dir : EnumFacing.VALUES) {
@@ -162,6 +214,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return sourceInfo;
     }
 
+    /**
+     * Returns a human-readable name for a detected IC2 source for tooltip display.
+     */
     private String getEnergySourceName(@Nonnull EnumFacing direction, @Nonnull IEnergySource source) {
         try {
             TileEntity tile = getEnergySourceTile(direction, source);
@@ -177,17 +232,26 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return className.isEmpty() ? source.getClass().getName() : className;
     }
 
+    /**
+     * Finds the tile entity that represents the energy source on the given side.
+     */
     @Nullable
     private TileEntity getEnergySourceTile(@Nonnull EnumFacing direction, @Nonnull IEnergySource source) {
         TileEntity tile = getAdjacentTile(direction);
         return tile != null ? tile : source instanceof TileEntity ? (TileEntity) source : null;
     }
 
+    /**
+     * Reads the tile entity adjacent to this conduit on the given side.
+     */
     @Nullable
     private TileEntity getAdjacentTile(@Nonnull EnumFacing direction) {
         return getBundle().getBundleworld().getTileEntity(getBundle().getLocation().offset(direction));
     }
 
+    /**
+     * Returns the maximum safe voltage tier for the machine connected to a side, or -1 when unknown.
+     */
     public double getConnectedMachineVoltageLimit(@Nonnull EnumFacing direction) {
         IEnergySink sink = getConnectedEnergySink(direction);
         if (sink == null || EnergyNet.instance == null) {
@@ -196,37 +260,58 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return EnergyNet.instance.getPowerFromTier(sink.getSinkTier());
     }
 
+    /**
+     * Returns the last server-sent machine voltage limit cached for the GUI.
+     */
     public double getCachedMachineVoltageLimit(@Nonnull EnumFacing direction) {
         Double voltage = machineVoltageLimits.get(direction);
         return voltage == null ? -1D : voltage.doubleValue();
     }
 
+    /**
+     * Returns the last server-sent output voltage cached for the GUI.
+     */
     public double getCachedTransferVoltage(@Nonnull EnumFacing direction) {
         Double voltage = transferVoltages.get(direction);
         return voltage == null ? 0D : voltage.doubleValue();
     }
 
+    /**
+     * Returns the last server-sent source voltage cached for the GUI.
+     */
     public double getCachedSourceVoltage(@Nonnull EnumFacing direction) {
         Double voltage = sourceVoltages.get(direction);
         return voltage == null ? 0D : voltage.doubleValue();
     }
 
+    /**
+     * Returns the last server-sent source name cached for the GUI.
+     */
     @Nonnull
     public String getCachedSourceName(@Nonnull EnumFacing direction) {
         String name = sourceNames.get(direction);
         return name == null || name.isEmpty() ? "none detected" : name;
     }
 
+    /**
+     * Uses cached values to tell the client GUI whether the output voltage is unsafe.
+     */
     public boolean isCachedTransferUnsafeForMachine(@Nonnull EnumFacing direction) {
         double machineLimit = getCachedMachineVoltageLimit(direction);
         return machineLimit >= 0D && getCachedTransferVoltage(direction) > machineLimit;
     }
 
+    /**
+     * Uses live server values to tell whether this side should be disabled for safety.
+     */
     public boolean isTransferUnsafeForMachine(@Nonnull EnumFacing direction) {
         double machineLimit = getConnectedMachineVoltageLimit(direction);
         return machineLimit >= 0D && getOutputVoltageForDirection(direction) > machineLimit;
     }
 
+    /**
+     * Recomputes and stores all voltage tooltip values for one side on the server.
+     */
     public void updateMachineVoltageCache(@Nonnull EnumFacing direction) {
         if (getBundle().getBundleworld().isRemote) {
             return;
@@ -247,6 +332,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         }
     }
 
+    /**
+     * Refreshes voltage tooltip caches for every side currently configured as an output.
+     */
     private void updateAllVoltageCaches() {
         for (EnumFacing dir : EnumFacing.VALUES) {
             if (getConnectionMode(dir).acceptsOutput()) {
@@ -255,6 +343,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         }
     }
 
+    /**
+     * Stores a double cache value only when it changed, so client syncs are not spammed.
+     */
     private boolean putIfChanged(@Nonnull EnumMap<EnumFacing, Double> map, @Nonnull EnumFacing direction, double value) {
         Double oldValue = map.get(direction);
         if (oldValue != null && Double.compare(oldValue.doubleValue(), value) == 0) {
@@ -264,6 +355,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return true;
     }
 
+    /**
+     * Stores a string cache value only when it changed, so client syncs are not spammed.
+     */
     private boolean putIfChanged(@Nonnull EnumMap<EnumFacing, String> map, @Nonnull EnumFacing direction, @Nonnull String value) {
         String oldValue = map.get(direction);
         if (value.equals(oldValue)) {
@@ -273,10 +367,16 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return true;
     }
 
+    /**
+     * Calculates the voltage this conduit will output on a side using the current network source.
+     */
     public double getOutputVoltageForDirection(@Nonnull EnumFacing direction) {
         return getOutputVoltageForDirection(direction, getNetworkSourceVoltage());
     }
 
+    /**
+     * Applies transformer filters and storage upgrades to a known source voltage for one side.
+     */
     private double getOutputVoltageForDirection(@Nonnull EnumFacing direction, double voltage) {
         if (EnergyNet.instance == null) {
             return voltage;
@@ -307,6 +407,7 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         } else if (hasMvTransformerUpgrade(direction) && Double.compare(voltage, hvVoltage) == 0) {
             transformedVoltage = mvVoltage;
         }
+        // BatBox and CESU upgrades only apply after any transformer filter has already stepped voltage down.
         if (hasBatBoxUpgrade(direction) && Double.compare(transformedVoltage, lvVoltage) == 0) {
             return lvVoltage;
         }
@@ -316,54 +417,93 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return transformedVoltage;
     }
 
+    /**
+     * Returns true when this side has the BatBox storage upgrade installed.
+     */
     public boolean hasBatBoxUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(batBoxUpgrades.get(direction));
     }
 
+    /**
+     * Returns true when this side has the CESU storage upgrade installed.
+     */
     public boolean hasCESUUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(cesuUpgrades.get(direction));
     }
 
+    /**
+     * Returns true when this side has the single-step LV transformer filter installed.
+     */
     public boolean hasLvTransformerUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(lvTransformerUpgrades.get(direction));
     }
 
+    /**
+     * Returns true when this side has the single-step MV transformer filter installed.
+     */
     public boolean hasMvTransformerUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(mvTransformerUpgrades.get(direction));
     }
 
+    /**
+     * Returns true when this side has the single-step HV transformer filter installed.
+     */
     public boolean hasHvTransformerUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(hvTransformerUpgrades.get(direction));
     }
 
+    /**
+     * Returns true when this side has the single-step EV transformer filter installed.
+     */
     public boolean hasEvTransformerUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(evTransformerUpgrades.get(direction));
     }
 
+    /**
+     * Returns true when this side has the combined LV/MV transformer filter installed.
+     */
     public boolean hasLvMvTransformerUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(lvMvTransformerUpgrades.get(direction));
     }
 
+    /**
+     * Returns true when this side has the combined MV/HV transformer filter installed.
+     */
     public boolean hasMvHvTransformerUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(mvHvTransformerUpgrades.get(direction));
     }
 
+    /**
+     * Returns true when this side has the combined HV/EV transformer filter installed.
+     */
     public boolean hasHvEvTransformerUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(hvEvTransformerUpgrades.get(direction));
     }
 
+    /**
+     * Returns true when this side has the combined MV/HV/EV transformer filter installed.
+     */
     public boolean hasMvHvEvTransformerUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(mvHvEvTransformerUpgrades.get(direction));
     }
 
+    /**
+     * Returns true when this side has the combined LV/MV/HV transformer filter installed.
+     */
     public boolean hasLvMvHvTransformerUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(lvMvHvTransformerUpgrades.get(direction));
     }
 
+    /**
+     * Returns true when this side has the combined LV/MV/HV/EV transformer filter installed.
+     */
     public boolean hasLvMvHvEvTransformerUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(lvMvHvEvTransformerUpgrades.get(direction));
     }
 
+    /**
+     * Enables or removes the BatBox storage upgrade flag for one side.
+     */
     public void setBatBoxUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
         if (enabled) {
             batBoxUpgrades.put(direction, Boolean.TRUE);
@@ -374,6 +514,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * Enables or removes the CESU storage upgrade flag for one side.
+     */
     public void setCESUUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
         if (enabled) {
             cesuUpgrades.put(direction, Boolean.TRUE);
@@ -384,6 +527,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * Enables or removes the LV transformer filter flag for one side.
+     */
     public void setLvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
         if (enabled) {
             lvTransformerUpgrades.put(direction, Boolean.TRUE);
@@ -394,6 +540,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * Enables or removes the MV transformer filter flag for one side.
+     */
     public void setMvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
         if (enabled) {
             mvTransformerUpgrades.put(direction, Boolean.TRUE);
@@ -404,6 +553,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * Enables or removes the HV transformer filter flag for one side.
+     */
     public void setHvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
         if (enabled) {
             hvTransformerUpgrades.put(direction, Boolean.TRUE);
@@ -414,6 +566,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * Enables or removes the EV transformer filter flag for one side.
+     */
     public void setEvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
         if (enabled) {
             evTransformerUpgrades.put(direction, Boolean.TRUE);
@@ -424,6 +579,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * Enables or removes the combined LV/MV transformer filter flag for one side.
+     */
     public void setLvMvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
         if (enabled) {
             lvMvTransformerUpgrades.put(direction, Boolean.TRUE);
@@ -434,6 +592,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * Enables or removes the combined MV/HV transformer filter flag for one side.
+     */
     public void setMvHvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
         if (enabled) {
             mvHvTransformerUpgrades.put(direction, Boolean.TRUE);
@@ -444,6 +605,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * Enables or removes the combined HV/EV transformer filter flag for one side.
+     */
     public void setHvEvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
         if (enabled) {
             hvEvTransformerUpgrades.put(direction, Boolean.TRUE);
@@ -454,6 +618,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * Enables or removes the combined MV/HV/EV transformer filter flag for one side.
+     */
     public void setMvHvEvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
         if (enabled) {
             mvHvEvTransformerUpgrades.put(direction, Boolean.TRUE);
@@ -464,6 +631,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * Enables or removes the combined LV/MV/HV transformer filter flag for one side.
+     */
     public void setLvMvHvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
         if (enabled) {
             lvMvHvTransformerUpgrades.put(direction, Boolean.TRUE);
@@ -474,6 +644,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * Enables or removes the combined LV/MV/HV/EV transformer filter flag for one side.
+     */
     public void setLvMvHvEvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
         if (enabled) {
             lvMvHvEvTransformerUpgrades.put(direction, Boolean.TRUE);
@@ -484,16 +657,25 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * EnderIO asks for real filter objects here; this conduit only stores upgrade item stacks, so it returns null.
+     */
     @Override
     @Nullable
     public IFilter getFilter(int filterIndex, int directionIndex) {
         return null;
     }
 
+    /**
+     * EnderIO calls this when a real filter object changes; this conduit ignores it because it only uses item stacks.
+     */
     @Override
     public void setFilter(int filterIndex, EnumFacing direction, @Nonnull IFilter filter) {
     }
 
+    /**
+     * Returns the upgrade item currently displayed in an EnderIO filter slot for one side.
+     */
     @Override
     @Nonnull
     public ItemStack getFilterStack(int filterIndex, EnumFacing direction) {
@@ -501,12 +683,6 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             return new ItemStack(EUConduitMod.BATBOX_UPGRADE);
         }
         if (filterIndex == ENERGY_UPGRADE_SLOT && hasCESUUpgrade(direction)) {
-            return new ItemStack(EUConduitMod.CESU_UPGRADE);
-        }
-        if (filterIndex == TRANSFORMER_UPGRADE_SLOT && hasBatBoxUpgrade(direction)) {
-            return new ItemStack(EUConduitMod.BATBOX_UPGRADE);
-        }
-        if (filterIndex == TRANSFORMER_UPGRADE_SLOT && hasCESUUpgrade(direction)) {
             return new ItemStack(EUConduitMod.CESU_UPGRADE);
         }
         if (filterIndex == TRANSFORMER_UPGRADE_SLOT && hasLvMvHvEvTransformerUpgrade(direction)) {
@@ -542,15 +718,18 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return ItemStack.EMPTY;
     }
 
+    /**
+     * Converts the item placed in an EnderIO filter slot into this conduit's per-side upgrade flags.
+     */
     @Override
     public void setFilterStack(int filterIndex, EnumFacing direction, @Nonnull ItemStack stack) {
         if (filterIndex == ENERGY_UPGRADE_SLOT) {
+            // The insert-side slot stores one storage upgrade, or clears both when emptied.
             setBatBoxUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.BATBOX_UPGRADE);
             setCESUUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.CESU_UPGRADE);
         }
         if (filterIndex == TRANSFORMER_UPGRADE_SLOT) {
-            setBatBoxUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.BATBOX_UPGRADE);
-            setCESUUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.CESU_UPGRADE);
+            // The extract-side slot stores one transformer filter, or clears all filters when emptied.
             setLvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER);
             setMvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_TRANSFORMER_FILTER);
             setHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.HV_TRANSFORMER_FILTER);
@@ -564,24 +743,34 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         }
     }
 
+    /**
+     * Tells EnderIO which internal filter index is shown as the insert-side slot.
+     */
     @Override
     public int getInputFilterIndex() {
         return ENERGY_UPGRADE_SLOT;
     }
 
+    /**
+     * Tells EnderIO which internal filter index is shown as the extract-side slot.
+     */
     @Override
     public int getOutputFilterIndex() {
         return TRANSFORMER_UPGRADE_SLOT;
     }
 
+    /**
+     * Allows only storage upgrades in insert and transformer filters in extract.
+     */
     @Override
     public boolean isFilterUpgradeAccepted(@Nonnull ItemStack stack, boolean isInput) {
         if (isInput) {
-            return false;
+            // Insert-side filter slot accepts the storage upgrades.
+            return stack.getItem() == EUConduitMod.BATBOX_UPGRADE
+                || stack.getItem() == EUConduitMod.CESU_UPGRADE;
         }
-        return stack.getItem() == EUConduitMod.BATBOX_UPGRADE
-            || stack.getItem() == EUConduitMod.CESU_UPGRADE
-            || stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER
+        // Extract-side filter slot accepts the transformer filters.
+        return stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER
             || stack.getItem() == EUConduitMod.MV_TRANSFORMER_FILTER
             || stack.getItem() == EUConduitMod.HV_TRANSFORMER_FILTER
             || stack.getItem() == EUConduitMod.EV_TRANSFORMER_FILTER
@@ -593,6 +782,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             || stack.getItem() == EUConduitMod.LV_MV_HV_EV_TRANSFORMER_FILTER;
     }
 
+    /**
+     * Disables unsafe output sides by switching their redstone mode to NEVER.
+     */
     private void enforceOutputVoltageSafety() {
         for (EnumFacing dir : EnumFacing.VALUES) {
             if (getConnectionMode(dir).acceptsOutput() && getRedstoneMode(dir) != RedstoneControlMode.NEVER && isTransferUnsafeForMachine(dir)) {
@@ -601,6 +793,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         }
     }
 
+    /**
+     * Refreshes one side's voltage cache and immediately disables that side if it would overvolt the machine.
+     */
     public void refreshAndEnforceOutputSafety(@Nonnull EnumFacing direction) {
         if (getBundle().getBundleworld().isRemote) {
             return;
@@ -611,20 +806,32 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         }
     }
 
+    /**
+     * IC2 cable hook for removing insulation; this conduit has no separate insulation item to remove.
+     */
     @Override
     public void removeInsulation() {
     }
 
+    /**
+     * IC2 cable hook for removing the conductor; this conduit has no separate conductor item to remove.
+     */
     @Override
     public void removeConductor() {
     }
 
+    /**
+     * Creates the item stack dropped when the conduit block itself is picked or broken.
+     */
     @Override
     @Nonnull
     public ItemStack createItem() {
         return new ItemStack(EUConduitMod.EU_CONDUIT_ITEM);
     }
 
+    /**
+     * Returns the conduit item plus every installed per-side upgrade when the block is broken.
+     */
     @Override
     @Nonnull
     public NNList<ItemStack> getDrops() {
@@ -670,12 +877,18 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return drops;
     }
 
+    /**
+     * Returns the shared conduit interface class EnderIO uses to group conduit types.
+     */
     @Override
     @Nonnull
     public Class<? extends IConduit> getBaseConduitType() {
         return IEUConduit.class;
     }
 
+    /**
+     * Tells EnderIO whether the block next to this side is an IC2 energy tile we can connect to.
+     */
     @Override
     public boolean canConnectToExternal(@Nonnull EnumFacing direction, boolean ignoreConnectionMode) {
         ConnectionMode connectionMode = getConnectionMode(direction);
@@ -699,6 +912,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return tile instanceof IEnergyTile || tile instanceof IEnergyAcceptor || tile instanceof IEnergyEmitter;
     }
 
+    /**
+     * Returns the adjacent IC2 sink, meaning a machine that can receive EU.
+     */
     @Nullable
     private IEnergySink getConnectedEnergySink(@Nonnull EnumFacing direction) {
         try {
@@ -714,6 +930,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         }
     }
 
+    /**
+     * Returns the adjacent IC2 source, meaning a machine that can emit EU.
+     */
     @Nullable
     private IEnergySource getConnectedEnergySource(@Nonnull EnumFacing direction) {
         try {
@@ -729,6 +948,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         }
     }
 
+    /**
+     * Looks up the adjacent IC2 EnergyNet tile, including IC2 sub-tiles for multiblock-like machines.
+     */
     @Nullable
     private IEnergyTile getConnectedEnergyTile(@Nonnull EnumFacing direction) {
         if (EnergyNet.instance == null) {
@@ -740,6 +962,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return energyTile == null ? EnergyNet.instance.getTile(world, pos) : energyTile;
     }
 
+    /**
+     * Stores a new redstone mode for one side and reloads IC2 networking so the change takes effect.
+     */
     public void setRedstoneMode(@Nonnull EnumFacing dir, @Nonnull RedstoneControlMode mode) {
         if (getRedstoneMode(dir) == mode) {
             return;
@@ -753,16 +978,25 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         setClientStateDirty();
     }
 
+    /**
+     * Reads the redstone mode for one side, defaulting to IGNORE when none was saved.
+     */
     @Nonnull
     public RedstoneControlMode getRedstoneMode(@Nonnull EnumFacing dir) {
         RedstoneControlMode mode = rsModes.get(dir);
         return mode == null ? RedstoneControlMode.IGNORE : mode;
     }
 
+    /**
+     * Asks EnderIO whether the saved redstone mode currently allows this side to conduct.
+     */
     private boolean isRedstoneEnabled(@Nonnull EnumFacing dir) {
         return ConduitUtil.isRedstoneControlModeMet(this, getRedstoneMode(dir), com.enderio.core.common.util.DyeColor.RED, dir);
     }
 
+    /**
+     * Saves redstone modes, voltage tooltip caches, and installed upgrades into Minecraft NBT.
+     */
     @Override
     public void writeToNBT(@Nonnull NBTTagCompound nbtRoot) {
         super.writeToNBT(nbtRoot);
@@ -826,6 +1060,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         }
     }
 
+    /**
+     * Loads redstone modes, voltage tooltip caches, and installed upgrades from Minecraft NBT.
+     */
     @Override
     public void readFromNBT(@Nonnull NBTTagCompound nbtRoot) {
         super.readFromNBT(nbtRoot);
@@ -918,34 +1155,52 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         }
     }
 
+    /**
+     * Creates a new EnderIO network object when this conduit connects to other EU conduits.
+     */
     @Override
     @Nonnull
     public IConduitNetwork<?, ?> createNetworkForType() {
         return new EUConduitNetwork();
     }
 
+    /**
+     * Returns the EnderIO conduit network this conduit currently belongs to.
+     */
     @Override
     @Nullable
     public IConduitNetwork<?, ?> getNetwork() {
         return network;
     }
 
+    /**
+     * Stores the EnderIO conduit network assigned by the base conduit system.
+     */
     @Override
     public boolean setNetwork(@Nonnull IConduitNetwork<?, ?> network) {
         this.network = (EUConduitNetwork) network;
         return super.setNetwork(network);
     }
 
+    /**
+     * Clears the cached EnderIO conduit network when this conduit is disconnected.
+     */
     @Override
     public void clearNetwork() {
         network = null;
     }
 
+    /**
+     * Exposes EnderIO's filter-holder capability so the GUI can show upgrade slots.
+     */
     @Override
     public boolean hasInternalCapability(@Nonnull Capability<?> capability, @Nullable EnumFacing facing) {
         return capability == CapabilityFilterHolder.FILTER_HOLDER_CAPABILITY || super.hasInternalCapability(capability, facing);
     }
 
+    /**
+     * Returns this conduit as the filter-holder capability when EnderIO asks for it.
+     */
     @Override
     @Nullable
     public <T> T getInternalCapability(@Nonnull Capability<T> capability, @Nullable EnumFacing facing) {
@@ -955,6 +1210,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return super.getInternalCapability(capability, facing);
     }
 
+    /**
+     * Records the bundle world and position so IC2 can locate this tile even during unload handling.
+     */
     @Override
     public void setBundle(@Nullable IConduitBundle tileConduitBundle) {
         if (tileConduitBundle != null) {
@@ -966,6 +1224,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         super.setBundle(tileConduitBundle);
     }
 
+    /**
+     * Chooses the client-side texture for either the conduit core or conduit side piece.
+     */
     @Override
     @SideOnly(Side.CLIENT)
     @Nonnull
@@ -973,6 +1234,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return component.isCore() ? WHITE_CORE_TEXTURE : GLASS_CABLE_TEXTURE;
     }
 
+    /**
+     * Returns no animated transmission texture because this conduit does not render flowing EU.
+     */
     @Override
     @SideOnly(Side.CLIENT)
     @Nullable
@@ -980,6 +1244,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return null;
     }
 
+    /**
+     * Returns no transmission color because there is no animated transmission texture.
+     */
     @Override
     @SideOnly(Side.CLIENT)
     @Nullable
@@ -987,6 +1254,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return null;
     }
 
+    /**
+     * Creates the client-side settings panel shown in EnderIO's external connection GUI.
+     */
     @Override
     @SideOnly(Side.CLIENT)
     @Nonnull
@@ -994,18 +1264,27 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         return new EUConduitPanel(gui, con);
     }
 
+    /**
+     * Pushes updated conduit data into an already-open EU conduit settings panel.
+     */
     @Override
     @SideOnly(Side.CLIENT)
     public boolean updateGuiPanel(@Nonnull ITabPanel panel) {
         return panel instanceof EUConduitPanel && ((EUConduitPanel) panel).updateConduit(this);
     }
 
+    /**
+     * Places this conduit tab after earlier EnderIO conduit tabs in the GUI.
+     */
     @Override
     @SideOnly(Side.CLIENT)
     public int getGuiPanelTabOrder() {
         return 3;
     }
 
+    /**
+     * Registers with IC2 EnergyNet on the server and runs periodic safety/cache updates.
+     */
     @Override
     public void updateEntity(@Nonnull World world) {
         if (!world.isRemote && !addedToEnergyNet) {
@@ -1021,24 +1300,36 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         super.updateEntity(world);
     }
 
+    /**
+     * Unregisters from IC2 EnergyNet after the conduit is removed from the EnderIO bundle.
+     */
     @Override
     public void onAfterRemovedFromBundle() {
         unloadFromEnergyNet();
         super.onAfterRemovedFromBundle();
     }
 
+    /**
+     * Unregisters from IC2 EnergyNet before the chunk unloads.
+     */
     @Override
     public void onChunkUnload() {
         unloadFromEnergyNet();
         super.onChunkUnload();
     }
 
+    /**
+     * Unregisters from IC2 EnergyNet when Minecraft invalidates this tile.
+     */
     @Override
     public void invalidate() {
         unloadFromEnergyNet();
         super.invalidate();
     }
 
+    /**
+     * Posts IC2's unload event once so the EnergyNet stops tracking this conduit.
+     */
     private void unloadFromEnergyNet() {
         if (addedToEnergyNet && energyNetWorld != null && !energyNetWorld.isRemote) {
             MinecraftForge.EVENT_BUS.post(new EnergyTileUnloadEvent(this));
@@ -1046,6 +1337,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         }
     }
 
+    /**
+     * Reposts IC2 unload/load events so EnergyNet recalculates redstone-gated connectivity.
+     */
     private void reloadEnergyNet() {
         if (addedToEnergyNet && energyNetWorld != null && !energyNetWorld.isRemote) {
             MinecraftForge.EVENT_BUS.post(new EnergyTileUnloadEvent(this));
@@ -1053,28 +1347,46 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         }
     }
 
+    /**
+     * IC2 ILocatable position used by EnergyNet to find this conduit in the world.
+     */
     @Override
     public BlockPos getPosition() {
         return energyNetPos != null ? energyNetPos : getBundle().getLocation();
     }
 
+    /**
+     * IC2 ILocatable world used by EnergyNet to find this conduit.
+     */
     @Override
     public World getWorldObj() {
         return energyNetWorld != null ? energyNetWorld : getBundle().getBundleworld();
     }
 
+    /**
+     * Small value object carrying source voltage and display name together.
+     */
     private static class SourceInfo {
 
+        // Represents "no source found" without using null.
         private static final SourceInfo NONE = new SourceInfo(0D, "");
 
+        // Highest voltage reported by the source.
         private final double voltage;
+        // Display name shown in the conduit warning tooltip.
         private final String name;
 
+        /**
+         * Creates source information for voltage calculations and GUI text.
+         */
         SourceInfo(double voltage, @Nonnull String name) {
             this.voltage = voltage;
             this.name = name;
         }
 
+        /**
+         * Returns whichever source has the higher voltage.
+         */
         SourceInfo max(@Nonnull SourceInfo other) {
             return other.voltage > voltage ? other : this;
         }
