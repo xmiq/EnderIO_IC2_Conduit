@@ -59,12 +59,8 @@ public class EUConduitPanel extends BaseSettingsPanel {
     protected void initCustomOptions() {
         super.initCustomOptions();
         gui.getContainer().setInOutSlotsVisible(true, false, conduit);
-        // Storage upgrades belong in the insert-side filter slot.
+        // The ghost lists are intentionally reversed because the rendered slot hints are swapped in this GUI.
         NNList<ItemStack> inputSlots = new NNList<ItemStack>(
-            new ItemStack(EUConduitMod.BATBOX_UPGRADE),
-            new ItemStack(EUConduitMod.CESU_UPGRADE));
-        // Transformer filters belong in the extract-side filter slot.
-        NNList<ItemStack> extractSlots = new NNList<ItemStack>(
             new ItemStack(EUConduitMod.LV_TRANSFORMER_FILTER),
             new ItemStack(EUConduitMod.MV_TRANSFORMER_FILTER),
             new ItemStack(EUConduitMod.HV_TRANSFORMER_FILTER),
@@ -75,6 +71,12 @@ public class EUConduitPanel extends BaseSettingsPanel {
             new ItemStack(EUConduitMod.MV_HV_EV_TRANSFORMER_FILTER),
             new ItemStack(EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER),
             new ItemStack(EUConduitMod.LV_MV_HV_EV_TRANSFORMER_FILTER));
+        // The actual accepted items still come from EUConduit: storage upgrades on insert, transformers on extract.
+        NNList<ItemStack> extractSlots = new NNList<ItemStack>(
+            new ItemStack(EUConduitMod.BATBOX_UPGRADE),
+            new ItemStack(EUConduitMod.CESU_UPGRADE),
+            new ItemStack(EUConduitMod.MFE_UPGRADE),
+            new ItemStack(EUConduitMod.MFSU_UPGRADE));
         gui.getContainer().createGhostSlots(gui.getGhostSlotHandler().getGhostSlots(), inputSlots, extractSlots, new NNList<ItemStack>());
         redstoneButton.onGuiInit();
         redstoneButton.setModeRaw(RedstoneControlMode.IconHolder.getFromMode(conduit.getRedstoneMode(gui.getDir())));
@@ -134,6 +136,25 @@ public class EUConduitPanel extends BaseSettingsPanel {
     }
 
     /**
+     * Formats a stored-energy value as whole EU for the buffer tooltip line.
+     */
+    private String formatEnergy(double energy) {
+        return Long.toString(Math.round(energy)) + " EU";
+    }
+
+    /**
+     * Formats the current storage-buffer fill for the side being configured.
+     */
+    private String formatBuffer() {
+        double capacity = conduit.getBufferCapacity(gui.getDir());
+        if (capacity <= 0D) {
+            return "none installed";
+        }
+        int percent = (int) Math.round(conduit.getBufferFillRatio(gui.getDir()) * 100D);
+        return formatEnergy(conduit.getBufferEnergy(gui.getDir())) + " / " + formatEnergy(capacity) + " (" + percent + "%)";
+    }
+
+    /**
      * Rebuilds the warning icon and tooltip from the conduit voltage cache.
      */
     private void updateWarningTooltip() {
@@ -145,6 +166,7 @@ public class EUConduitPanel extends BaseSettingsPanel {
                 "Top source: " + conduit.getCachedSourceName(gui.getDir()),
                 "Source voltage: " + formatVoltage(conduit.getCachedSourceVoltage(gui.getDir())),
                 "Output voltage: " + formatVoltage(conduit.getCachedTransferVoltage(gui.getDir())),
+                "Buffer: " + formatBuffer(),
                 "Machine limit: " + formatVoltage(machineLimit));
         } else {
             warningButton.setIcon(EUConduitIcon.STATUS_UNKNOWN);
@@ -153,6 +175,7 @@ public class EUConduitPanel extends BaseSettingsPanel {
                 "Top source: " + conduit.getCachedSourceName(gui.getDir()),
                 "Source voltage: " + formatVoltage(conduit.getCachedSourceVoltage(gui.getDir())),
                 "Output voltage: " + formatVoltage(conduit.getCachedTransferVoltage(gui.getDir())),
+                "Buffer: " + formatBuffer(),
                 "Machine limit: none detected");
         }
     }

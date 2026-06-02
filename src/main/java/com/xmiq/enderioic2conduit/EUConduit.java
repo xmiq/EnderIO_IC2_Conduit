@@ -65,6 +65,14 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     private static final double GLASS_CABLE_LOSS = 0.025D;
     // Maximum packet this conduit reports to IC2 as safe.
     private static final double GLASS_CABLE_MAX_PACKET = 8192D;
+    // Storage capacity copied from IC2's BatBox.
+    private static final double BATBOX_BUFFER_CAPACITY = 40000D;
+    // Storage capacity copied from IC2's CESU.
+    private static final double CESU_BUFFER_CAPACITY = 300000D;
+    // Storage capacity copied from IC2's MFE.
+    private static final double MFE_BUFFER_CAPACITY = 4000000D;
+    // Storage capacity copied from IC2's MFSU.
+    private static final double MFSU_BUFFER_CAPACITY = 40000000D;
 
     // EnderIO network object that groups connected EU conduits together.
     private EUConduitNetwork network;
@@ -81,6 +89,10 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     // These upgrades are stored as per-side flags; the item slot only chooses which flag is active.
     private final EnumMap<EnumFacing, Boolean> batBoxUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> cesuUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
+    private final EnumMap<EnumFacing, Boolean> mfeUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
+    private final EnumMap<EnumFacing, Boolean> mfsuUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
+    // Amount of EU stored by the storage upgrade on each side.
+    private final EnumMap<EnumFacing, Double> bufferEnergy = new EnumMap<EnumFacing, Double>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> lvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> mvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
     private final EnumMap<EnumFacing, Boolean> hvTransformerUpgrades = new EnumMap<EnumFacing, Boolean>(EnumFacing.class);
@@ -112,6 +124,86 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     @Override
     public boolean emitsEnergyTo(IEnergyAcceptor receiver, EnumFacing side) {
         return side == null || getConnectionMode(side).acceptsOutput() && isRedstoneEnabled(side);
+    }
+
+    /**
+     * IC2 calls this on sink tiles to ask how much EU this conduit buffer can accept right now.
+     */
+    public double getDemandedEnergy() {
+        return getTotalBufferFreeCapacity();
+    }
+
+    /**
+     * IC2 uses this sink tier to decide which packet voltages may enter the conduit buffer.
+     */
+    public int getSinkTier() {
+        int tier = 0;
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            tier = Math.max(tier, getStorageTier(dir));
+        }
+        return tier;
+    }
+
+    /**
+     * IC2 injects EU here when this conduit is acting as a storage buffer.
+     */
+    public double injectEnergy(EnumFacing directionFrom, double amount, double voltage) {
+        if (amount <= 0D) {
+            return 0D;
+        }
+        if (directionFrom != null) {
+            return injectEnergyIntoBuffers(directionFrom, amount, voltage);
+        }
+        double remaining = amount;
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            remaining = injectEnergyIntoBuffers(dir, remaining, voltage);
+            if (remaining <= 0D) {
+                return 0D;
+            }
+        }
+        return remaining;
+    }
+
+    /**
+     * IC2 calls this on source tiles to ask how much stored EU this conduit can emit this tick.
+     */
+    public double getOfferedEnergy() {
+        if (!hasActiveOutputSide()) {
+            return 0D;
+        }
+        return Math.min(getTotalBufferEnergy(), getMaxBufferOutput());
+    }
+
+    /**
+     * IC2 removes energy here after it has accepted EU from the conduit buffer.
+     */
+    public void drawEnergy(double amount) {
+        double remaining = amount;
+        int sourceTier = getSourceTier();
+        if (sourceTier > 0) {
+            remaining = drawEnergyFromTier(sourceTier, remaining);
+            if (remaining <= 0D) {
+                return;
+            }
+        }
+        for (int tier = 4; tier >= 1 && remaining > 0D; tier--) {
+            if (tier != sourceTier) {
+                remaining = drawEnergyFromTier(tier, remaining);
+            }
+        }
+    }
+
+    /**
+     * IC2 uses this source tier to decide the voltage of energy emitted from the conduit buffer.
+     */
+    public int getSourceTier() {
+        int tier = 0;
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            if (getBufferEnergy(dir) > 0D) {
+                tier = Math.max(tier, getStorageTier(dir));
+            }
+        }
+        return tier;
     }
 
     /**
@@ -285,6 +377,276 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     }
 
     /**
+     * Returns how much EU is stored in the buffer upgrade on one side.
+     */
+    public double getBufferEnergy(@Nonnull EnumFacing direction) {
+        Double energy = bufferEnergy.get(direction);
+        return energy == null ? 0D : energy.doubleValue();
+    }
+
+    /**
+     * Returns the storage capacity of the buffer upgrade on one side, or zero if none is installed.
+     */
+    public double getBufferCapacity(@Nonnull EnumFacing direction) {
+        if (hasMFSUUpgrade(direction)) {
+            return MFSU_BUFFER_CAPACITY;
+        }
+        if (hasMFEUpgrade(direction)) {
+            return MFE_BUFFER_CAPACITY;
+        }
+        if (hasCESUUpgrade(direction)) {
+            return CESU_BUFFER_CAPACITY;
+        }
+        if (hasBatBoxUpgrade(direction)) {
+            return BATBOX_BUFFER_CAPACITY;
+        }
+        return 0D;
+    }
+
+    /**
+     * Returns how full one side's buffer is from 0.0 to 1.0 for GUI display.
+     */
+    public double getBufferFillRatio(@Nonnull EnumFacing direction) {
+        double capacity = getBufferCapacity(direction);
+        return capacity <= 0D ? 0D : getBufferEnergy(direction) / capacity;
+    }
+
+    /**
+     * Stores a clamped EU amount in one side's buffer and syncs the client when it changes.
+     */
+    private void setBufferEnergy(@Nonnull EnumFacing direction, double energy) {
+        double clamped = Math.max(0D, Math.min(energy, getBufferCapacity(direction)));
+        Double oldEnergy = bufferEnergy.get(direction);
+        if (clamped <= 0D) {
+            if (oldEnergy != null) {
+                bufferEnergy.remove(direction);
+                setClientStateDirty();
+            }
+            return;
+        }
+        if (oldEnergy == null || Double.compare(oldEnergy.doubleValue(), clamped) != 0) {
+            bufferEnergy.put(direction, clamped);
+            setClientStateDirty();
+        }
+    }
+
+    /**
+     * Returns the sum of all per-side buffer energy stored in this conduit.
+     */
+    private double getTotalBufferEnergy() {
+        double energy = 0D;
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            energy += getBufferEnergy(dir);
+        }
+        return energy;
+    }
+
+    /**
+     * Returns the sum of all empty space in installed per-side buffers.
+     */
+    private double getTotalBufferFreeCapacity() {
+        double freeCapacity = 0D;
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            freeCapacity += Math.max(0D, getBufferCapacity(dir) - getBufferEnergy(dir));
+        }
+        return freeCapacity;
+    }
+
+    /**
+     * Returns the highest per-tick output of any buffer side that currently contains EU.
+     */
+    private double getMaxBufferOutput() {
+        double output = 0D;
+        if (EnergyNet.instance == null) {
+            return output;
+        }
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            if (getBufferEnergy(dir) > 0D) {
+                output = Math.max(output, EnergyNet.instance.getPowerFromTier(getStorageTier(dir)));
+            }
+        }
+        return output;
+    }
+
+    /**
+     * Returns true when at least one side is configured to output EU and redstone allows it.
+     */
+    private boolean hasActiveOutputSide() {
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            if (getConnectionMode(dir).acceptsOutput() && isRedstoneEnabled(dir)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Adds incoming EU to installed storage buffers and returns any amount that did not fit.
+     */
+    private double injectEnergyIntoBuffers(@Nonnull EnumFacing directionFrom, double amount, double voltage) {
+        double remaining = injectEnergyIntoBuffer(directionFrom, amount, voltage);
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            if (remaining <= 0D) {
+                return 0D;
+            }
+            if (dir != directionFrom) {
+                remaining = injectEnergyIntoBuffer(dir, remaining, voltage);
+            }
+        }
+        return remaining;
+    }
+
+    /**
+     * Adds incoming EU to one storage buffer and returns any amount that did not fit.
+     */
+    private double injectEnergyIntoBuffer(@Nonnull EnumFacing direction, double amount, double voltage) {
+        int tier = getStorageTier(direction);
+        if (tier <= 0 || EnergyNet.instance == null) {
+            return amount;
+        }
+        if (voltage > EnergyNet.instance.getPowerFromTier(tier)) {
+            return amount;
+        }
+        double capacity = getBufferCapacity(direction);
+        double stored = getBufferEnergy(direction);
+        double accepted = Math.min(amount, capacity - stored);
+        if (accepted > 0D) {
+            setBufferEnergy(direction, stored + accepted);
+        }
+        return amount - accepted;
+    }
+
+    /**
+     * Removes stored EU from buffers of one IC2 tier and returns the amount still needed.
+     */
+    private double drawEnergyFromTier(int tier, double amount) {
+        double remaining = amount;
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            if (getStorageTier(dir) == tier) {
+                double stored = getBufferEnergy(dir);
+                if (stored > 0D) {
+                    double drawn = Math.min(stored, remaining);
+                    setBufferEnergy(dir, stored - drawn);
+                    remaining -= drawn;
+                    if (remaining <= 0D) {
+                        return 0D;
+                    }
+                }
+            }
+        }
+        return remaining;
+    }
+
+    /**
+     * Pulls EU from IC2 sources connected to this conduit network into installed storage upgrades.
+     */
+    private void chargeBuffersFromConnectedSources() {
+        if (EnergyNet.instance == null || getTotalBufferFreeCapacity() <= 0D) {
+            return;
+        }
+        if (hasDemandingUnbufferedOutput()) {
+            return;
+        }
+        if (network != null) {
+            for (EUConduit conduit : network.getConduits()) {
+                chargeBuffersFromLocalSources(conduit);
+                if (getTotalBufferFreeCapacity() <= 0D) {
+                    return;
+                }
+            }
+        } else {
+            chargeBuffersFromLocalSources(this);
+        }
+    }
+
+    /**
+     * Returns true when a non-buffer output should receive EU through IC2's normal conductor path.
+     */
+    private boolean hasDemandingUnbufferedOutput() {
+        if (network != null) {
+            for (EUConduit conduit : network.getConduits()) {
+                if (conduit.hasLocalDemandingUnbufferedOutput()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return hasLocalDemandingUnbufferedOutput();
+    }
+
+    /**
+     * Checks directly attached output sides that do not have a storage upgrade.
+     */
+    private boolean hasLocalDemandingUnbufferedOutput() {
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            if (getStorageTier(dir) > 0 || !getConnectionMode(dir).acceptsOutput() || !isRedstoneEnabled(dir)) {
+                continue;
+            }
+            IEnergySink sink = getConnectedEnergySink(dir);
+            if (sink != null && sink.acceptsEnergyFrom(this, dir.getOpposite()) && sink.getDemandedEnergy() > 0D) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Pulls EU from sources directly attached to one conduit block.
+     */
+    private void chargeBuffersFromLocalSources(@Nonnull EUConduit sourceConduit) {
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            if (!sourceConduit.getConnectionMode(dir).acceptsInput() || !sourceConduit.isRedstoneEnabled(dir)) {
+                continue;
+            }
+            IEnergySource source = sourceConduit.getConnectedEnergySource(dir);
+            if (source == null || !source.emitsEnergyTo(sourceConduit, dir.getOpposite())) {
+                continue;
+            }
+            double offered = source.getOfferedEnergy();
+            if (offered <= 0D) {
+                continue;
+            }
+            double voltage = EnergyNet.instance.getPowerFromTier(source.getSourceTier());
+            double accepted = offered - injectEnergyIntoBuffers(dir, offered, voltage);
+            if (accepted > 0D) {
+                source.drawEnergy(accepted);
+            }
+        }
+    }
+
+    /**
+     * Pushes stored EU into IC2 sinks attached to the same conduit side as each buffer.
+     */
+    private void dischargeBuffersToAttachedSinks() {
+        if (EnergyNet.instance == null || getTotalBufferEnergy() <= 0D) {
+            return;
+        }
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            int tier = getStorageTier(dir);
+            double stored = getBufferEnergy(dir);
+            if (tier <= 0 || stored <= 0D || !getConnectionMode(dir).acceptsOutput() || !isRedstoneEnabled(dir)) {
+                continue;
+            }
+            IEnergySink sink = getConnectedEnergySink(dir);
+            if (sink == null || !sink.acceptsEnergyFrom(this, dir.getOpposite())) {
+                continue;
+            }
+            double offered = Math.min(stored, EnergyNet.instance.getPowerFromTier(tier));
+            double demand = sink.getDemandedEnergy();
+            if (offered <= 0D || demand <= 0D) {
+                continue;
+            }
+            double amount = Math.min(offered, demand);
+            double voltage = EnergyNet.instance.getPowerFromTier(tier);
+            double rejected = sink.injectEnergy(dir.getOpposite(), amount, voltage);
+            double accepted = amount - rejected;
+            if (accepted > 0D) {
+                setBufferEnergy(dir, stored - accepted);
+            }
+        }
+    }
+
+    /**
      * Returns the last server-sent source name cached for the GUI.
      */
     @Nonnull
@@ -414,7 +776,32 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         if (hasCESUUpgrade(direction) && Double.compare(transformedVoltage, mvVoltage) == 0) {
             return mvVoltage;
         }
+        if (hasMFEUpgrade(direction) && Double.compare(transformedVoltage, hvVoltage) == 0) {
+            return hvVoltage;
+        }
+        if (hasMFSUUpgrade(direction) && Double.compare(transformedVoltage, evVoltage) == 0) {
+            return evVoltage;
+        }
         return transformedVoltage;
+    }
+
+    /**
+     * Returns the IC2 voltage tier of the storage upgrade on one side.
+     */
+    private int getStorageTier(@Nonnull EnumFacing direction) {
+        if (hasMFSUUpgrade(direction)) {
+            return 4;
+        }
+        if (hasMFEUpgrade(direction)) {
+            return 3;
+        }
+        if (hasCESUUpgrade(direction)) {
+            return 2;
+        }
+        if (hasBatBoxUpgrade(direction)) {
+            return 1;
+        }
+        return 0;
     }
 
     /**
@@ -429,6 +816,20 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
      */
     public boolean hasCESUUpgrade(@Nonnull EnumFacing direction) {
         return Boolean.TRUE.equals(cesuUpgrades.get(direction));
+    }
+
+    /**
+     * Returns true when this side has the MFE storage upgrade installed.
+     */
+    public boolean hasMFEUpgrade(@Nonnull EnumFacing direction) {
+        return Boolean.TRUE.equals(mfeUpgrades.get(direction));
+    }
+
+    /**
+     * Returns true when this side has the MFSU storage upgrade installed.
+     */
+    public boolean hasMFSUUpgrade(@Nonnull EnumFacing direction) {
+        return Boolean.TRUE.equals(mfsuUpgrades.get(direction));
     }
 
     /**
@@ -510,6 +911,7 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         } else {
             batBoxUpgrades.remove(direction);
         }
+        setBufferEnergy(direction, getBufferEnergy(direction));
         updateMachineVoltageCache(direction);
         setClientStateDirty();
     }
@@ -523,6 +925,35 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         } else {
             cesuUpgrades.remove(direction);
         }
+        setBufferEnergy(direction, getBufferEnergy(direction));
+        updateMachineVoltageCache(direction);
+        setClientStateDirty();
+    }
+
+    /**
+     * Enables or removes the MFE storage upgrade flag for one side.
+     */
+    public void setMFEUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
+        if (enabled) {
+            mfeUpgrades.put(direction, Boolean.TRUE);
+        } else {
+            mfeUpgrades.remove(direction);
+        }
+        setBufferEnergy(direction, getBufferEnergy(direction));
+        updateMachineVoltageCache(direction);
+        setClientStateDirty();
+    }
+
+    /**
+     * Enables or removes the MFSU storage upgrade flag for one side.
+     */
+    public void setMFSUUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
+        if (enabled) {
+            mfsuUpgrades.put(direction, Boolean.TRUE);
+        } else {
+            mfsuUpgrades.remove(direction);
+        }
+        setBufferEnergy(direction, getBufferEnergy(direction));
         updateMachineVoltageCache(direction);
         setClientStateDirty();
     }
@@ -685,6 +1116,12 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         if (filterIndex == ENERGY_UPGRADE_SLOT && hasCESUUpgrade(direction)) {
             return new ItemStack(EUConduitMod.CESU_UPGRADE);
         }
+        if (filterIndex == ENERGY_UPGRADE_SLOT && hasMFEUpgrade(direction)) {
+            return new ItemStack(EUConduitMod.MFE_UPGRADE);
+        }
+        if (filterIndex == ENERGY_UPGRADE_SLOT && hasMFSUUpgrade(direction)) {
+            return new ItemStack(EUConduitMod.MFSU_UPGRADE);
+        }
         if (filterIndex == TRANSFORMER_UPGRADE_SLOT && hasLvMvHvEvTransformerUpgrade(direction)) {
             return new ItemStack(EUConduitMod.LV_MV_HV_EV_TRANSFORMER_FILTER);
         }
@@ -727,6 +1164,8 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             // The insert-side slot stores one storage upgrade, or clears both when emptied.
             setBatBoxUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.BATBOX_UPGRADE);
             setCESUUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.CESU_UPGRADE);
+            setMFEUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MFE_UPGRADE);
+            setMFSUUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MFSU_UPGRADE);
         }
         if (filterIndex == TRANSFORMER_UPGRADE_SLOT) {
             // The extract-side slot stores one transformer filter, or clears all filters when emptied.
@@ -767,7 +1206,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         if (isInput) {
             // Insert-side filter slot accepts the storage upgrades.
             return stack.getItem() == EUConduitMod.BATBOX_UPGRADE
-                || stack.getItem() == EUConduitMod.CESU_UPGRADE;
+                || stack.getItem() == EUConduitMod.CESU_UPGRADE
+                || stack.getItem() == EUConduitMod.MFE_UPGRADE
+                || stack.getItem() == EUConduitMod.MFSU_UPGRADE;
         }
         // Extract-side filter slot accepts the transformer filters.
         return stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER
@@ -842,6 +1283,12 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             }
             if (hasCESUUpgrade(dir)) {
                 drops.add(new ItemStack(EUConduitMod.CESU_UPGRADE));
+            }
+            if (hasMFEUpgrade(dir)) {
+                drops.add(new ItemStack(EUConduitMod.MFE_UPGRADE));
+            }
+            if (hasMFSUUpgrade(dir)) {
+                drops.add(new ItemStack(EUConduitMod.MFSU_UPGRADE));
             }
             if (hasLvTransformerUpgrade(dir)) {
                 drops.add(new ItemStack(EUConduitMod.LV_TRANSFORMER_FILTER));
@@ -1027,6 +1474,16 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             if (hasCESUUpgrade(dir)) {
                 nbtRoot.setBoolean("euCESU." + dir.name(), true);
             }
+            if (hasMFEUpgrade(dir)) {
+                nbtRoot.setBoolean("euMFE." + dir.name(), true);
+            }
+            if (hasMFSUUpgrade(dir)) {
+                nbtRoot.setBoolean("euMFSU." + dir.name(), true);
+            }
+            Double buffer = bufferEnergy.get(dir);
+            if (buffer != null) {
+                nbtRoot.setDouble("euBuffer." + dir.name(), buffer.doubleValue());
+            }
             if (hasLvTransformerUpgrade(dir)) {
                 nbtRoot.setBoolean("euLvTransformer." + dir.name(), true);
             }
@@ -1073,6 +1530,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         transferVoltages.clear();
         batBoxUpgrades.clear();
         cesuUpgrades.clear();
+        mfeUpgrades.clear();
+        mfsuUpgrades.clear();
+        bufferEnergy.clear();
         lvTransformerUpgrades.clear();
         mvTransformerUpgrades.clear();
         hvTransformerUpgrades.clear();
@@ -1111,6 +1571,18 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             String cesuKey = "euCESU." + dir.name();
             if (nbtRoot.getBoolean(cesuKey)) {
                 cesuUpgrades.put(dir, Boolean.TRUE);
+            }
+            String mfeKey = "euMFE." + dir.name();
+            if (nbtRoot.getBoolean(mfeKey)) {
+                mfeUpgrades.put(dir, Boolean.TRUE);
+            }
+            String mfsuKey = "euMFSU." + dir.name();
+            if (nbtRoot.getBoolean(mfsuKey)) {
+                mfsuUpgrades.put(dir, Boolean.TRUE);
+            }
+            String bufferKey = "euBuffer." + dir.name();
+            if (nbtRoot.hasKey(bufferKey)) {
+                setBufferEnergy(dir, nbtRoot.getDouble(bufferKey));
             }
             String lvTransformerKey = "euLvTransformer." + dir.name();
             if (nbtRoot.getBoolean(lvTransformerKey)) {
@@ -1294,6 +1766,8 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             addedToEnergyNet = true;
         }
         if (!world.isRemote && addedToEnergyNet) {
+            chargeBuffersFromConnectedSources();
+            dischargeBuffersToAttachedSinks();
             updateAllVoltageCaches();
             enforceOutputVoltageSafety();
         }

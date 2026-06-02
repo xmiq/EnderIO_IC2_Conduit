@@ -41,10 +41,14 @@ public class EUConduitMod {
     public static final SimpleNetworkWrapper NETWORK = NetworkRegistry.INSTANCE.newSimpleChannel(MODID);
     // Item form of the placeable EU conduit.
     public static final ItemEUConduit EU_CONDUIT_ITEM = new ItemEUConduit();
-    // Storage upgrade that allows LV BatBox-level output behavior.
+    // Storage upgrade that adds a BatBox-sized LV buffer.
     public static final ItemBatBoxUpgrade BATBOX_UPGRADE = new ItemBatBoxUpgrade();
-    // Storage upgrade that allows MV CESU-level output behavior.
+    // Storage upgrade that adds a CESU-sized MV buffer.
     public static final ItemCESUUpgrade CESU_UPGRADE = new ItemCESUUpgrade();
+    // Storage upgrade that adds an MFE-sized HV buffer.
+    public static final ItemMFEUpgrade MFE_UPGRADE = new ItemMFEUpgrade();
+    // Storage upgrade that adds an MFSU-sized EV buffer.
+    public static final ItemMFSUUpgrade MFSU_UPGRADE = new ItemMFSUUpgrade();
     // Individual and combined transformer filter items used by the extract-side filter slot.
     public static final ItemLVTransformerFilter LV_TRANSFORMER_FILTER = new ItemLVTransformerFilter();
     public static final ItemMVTransformerFilter MV_TRANSFORMER_FILTER = new ItemMVTransformerFilter();
@@ -82,6 +86,8 @@ public class EUConduitMod {
         event.getRegistry().register(EU_CONDUIT_ITEM);
         event.getRegistry().register(BATBOX_UPGRADE);
         event.getRegistry().register(CESU_UPGRADE);
+        event.getRegistry().register(MFE_UPGRADE);
+        event.getRegistry().register(MFSU_UPGRADE);
         event.getRegistry().register(LV_TRANSFORMER_FILTER);
         event.getRegistry().register(MV_TRANSFORMER_FILTER);
         event.getRegistry().register(HV_TRANSFORMER_FILTER);
@@ -147,6 +153,36 @@ public class EUConduitMod {
                 'C', cesu);
             cesuRecipe.setRegistryName(cesuName);
             event.getRegistry().register(cesuRecipe);
+        }
+
+        ItemStack mfe = IC2Items.getItem("te", "mfe");
+        if (mfe != null && !mfe.isEmpty()) {
+            ResourceLocation mfeName = new ResourceLocation(MODID, "mfe_upgrade");
+            ShapedOreRecipe mfeRecipe = new ShapedOreRecipe(
+                mfeName,
+                new ItemStack(MFE_UPGRADE),
+                " P ",
+                "PMP",
+                " P ",
+                'P', Items.PAPER,
+                'M', mfe);
+            mfeRecipe.setRegistryName(mfeName);
+            event.getRegistry().register(mfeRecipe);
+        }
+
+        ItemStack mfsu = IC2Items.getItem("te", "mfsu");
+        if (mfsu != null && !mfsu.isEmpty()) {
+            ResourceLocation mfsuName = new ResourceLocation(MODID, "mfsu_upgrade");
+            ShapedOreRecipe mfsuRecipe = new ShapedOreRecipe(
+                mfsuName,
+                new ItemStack(MFSU_UPGRADE),
+                " P ",
+                "PUP",
+                " P ",
+                'P', Items.PAPER,
+                'U', mfsu);
+            mfsuRecipe.setRegistryName(mfsuName);
+            event.getRegistry().register(mfsuRecipe);
         }
 
         if (lvTransformer != null && !lvTransformer.isEmpty()) {
@@ -382,6 +418,14 @@ public class EUConduitMod {
             CESU_UPGRADE,
             0,
             new ModelResourceLocation(new ResourceLocation(MODID, "cesu_upgrade"), "inventory"));
+        ModelLoader.setCustomModelResourceLocation(
+            MFE_UPGRADE,
+            0,
+            new ModelResourceLocation(new ResourceLocation(MODID, "mfe_upgrade"), "inventory"));
+        ModelLoader.setCustomModelResourceLocation(
+            MFSU_UPGRADE,
+            0,
+            new ModelResourceLocation(new ResourceLocation(MODID, "mfsu_upgrade"), "inventory"));
         ModelLoader.setCustomModelResourceLocation(
             LV_TRANSFORMER_FILTER,
             0,
