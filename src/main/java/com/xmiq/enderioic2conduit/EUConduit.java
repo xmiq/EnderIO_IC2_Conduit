@@ -461,8 +461,10 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             return output;
         }
         for (EnumFacing dir : EnumFacing.VALUES) {
-            if (getBufferEnergy(dir) > 0D) {
-                output = Math.max(output, EnergyNet.instance.getPowerFromTier(getStorageTier(dir)));
+            int tier = getStorageTier(dir);
+            if (tier > 0 && getBufferEnergy(dir) > 0D && getConnectionMode(dir).acceptsOutput() && isRedstoneEnabled(dir)) {
+                double sourceVoltage = EnergyNet.instance.getPowerFromTier(tier);
+                output = Math.max(output, getOutputVoltageForDirection(dir, sourceVoltage));
             }
         }
         return output;
@@ -631,13 +633,14 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             if (sink == null || !sink.acceptsEnergyFrom(this, dir.getOpposite())) {
                 continue;
             }
-            double offered = Math.min(stored, EnergyNet.instance.getPowerFromTier(tier));
+            double sourceVoltage = EnergyNet.instance.getPowerFromTier(tier);
+            double voltage = getOutputVoltageForDirection(dir, sourceVoltage);
+            double offered = Math.min(stored, voltage);
             double demand = sink.getDemandedEnergy();
             if (offered <= 0D || demand <= 0D) {
                 continue;
             }
             double amount = Math.min(offered, demand);
-            double voltage = EnergyNet.instance.getPowerFromTier(tier);
             double rejected = sink.injectEnergy(dir.getOpposite(), amount, voltage);
             double accepted = amount - rejected;
             if (accepted > 0D) {
@@ -669,6 +672,23 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     public boolean isTransferUnsafeForMachine(@Nonnull EnumFacing direction) {
         double machineLimit = getConnectedMachineVoltageLimit(direction);
         return machineLimit >= 0D && getOutputVoltageForDirection(direction) > machineLimit;
+    }
+
+    /**
+     * Returns true when this side has an upgrade that makes this conduit actively shape output voltage.
+     */
+    private boolean hasOutputVoltageUpgrade(@Nonnull EnumFacing direction) {
+        return getStorageTier(direction) > 0
+            || hasLvTransformerUpgrade(direction)
+            || hasMvTransformerUpgrade(direction)
+            || hasHvTransformerUpgrade(direction)
+            || hasEvTransformerUpgrade(direction)
+            || hasLvMvTransformerUpgrade(direction)
+            || hasMvHvTransformerUpgrade(direction)
+            || hasHvEvTransformerUpgrade(direction)
+            || hasMvHvEvTransformerUpgrade(direction)
+            || hasLvMvHvTransformerUpgrade(direction)
+            || hasLvMvHvEvTransformerUpgrade(direction);
     }
 
     /**
@@ -1160,26 +1180,76 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
      */
     @Override
     public void setFilterStack(int filterIndex, EnumFacing direction, @Nonnull ItemStack stack) {
+        if (!stack.isEmpty()) {
+            if (isStorageUpgrade(stack)) {
+                setStorageUpgrade(direction, stack);
+                return;
+            }
+            if (isTransformerUpgrade(stack)) {
+                setTransformerUpgrade(direction, stack);
+                return;
+            }
+        }
         if (filterIndex == ENERGY_UPGRADE_SLOT) {
             // The insert-side slot stores one storage upgrade, or clears both when emptied.
-            setBatBoxUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.BATBOX_UPGRADE);
-            setCESUUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.CESU_UPGRADE);
-            setMFEUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MFE_UPGRADE);
-            setMFSUUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MFSU_UPGRADE);
+            setStorageUpgrade(direction, stack);
         }
         if (filterIndex == TRANSFORMER_UPGRADE_SLOT) {
             // The extract-side slot stores one transformer filter, or clears all filters when emptied.
-            setLvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER);
-            setMvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_TRANSFORMER_FILTER);
-            setHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.HV_TRANSFORMER_FILTER);
-            setEvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.EV_TRANSFORMER_FILTER);
-            setLvMvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_MV_TRANSFORMER_FILTER);
-            setMvHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_HV_TRANSFORMER_FILTER);
-            setHvEvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.HV_EV_TRANSFORMER_FILTER);
-            setMvHvEvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_HV_EV_TRANSFORMER_FILTER);
-            setLvMvHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER);
-            setLvMvHvEvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_MV_HV_EV_TRANSFORMER_FILTER);
+            setTransformerUpgrade(direction, stack);
         }
+    }
+
+    /**
+     * Returns true when the stack is one of the storage upgrade items.
+     */
+    private boolean isStorageUpgrade(@Nonnull ItemStack stack) {
+        return stack.getItem() == EUConduitMod.BATBOX_UPGRADE
+            || stack.getItem() == EUConduitMod.CESU_UPGRADE
+            || stack.getItem() == EUConduitMod.MFE_UPGRADE
+            || stack.getItem() == EUConduitMod.MFSU_UPGRADE;
+    }
+
+    /**
+     * Returns true when the stack is one of the transformer filter items.
+     */
+    private boolean isTransformerUpgrade(@Nonnull ItemStack stack) {
+        return stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER
+            || stack.getItem() == EUConduitMod.MV_TRANSFORMER_FILTER
+            || stack.getItem() == EUConduitMod.HV_TRANSFORMER_FILTER
+            || stack.getItem() == EUConduitMod.EV_TRANSFORMER_FILTER
+            || stack.getItem() == EUConduitMod.LV_MV_TRANSFORMER_FILTER
+            || stack.getItem() == EUConduitMod.MV_HV_TRANSFORMER_FILTER
+            || stack.getItem() == EUConduitMod.HV_EV_TRANSFORMER_FILTER
+            || stack.getItem() == EUConduitMod.MV_HV_EV_TRANSFORMER_FILTER
+            || stack.getItem() == EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER
+            || stack.getItem() == EUConduitMod.LV_MV_HV_EV_TRANSFORMER_FILTER;
+    }
+
+    /**
+     * Applies exactly one storage upgrade item to a side, or clears storage when the stack is empty.
+     */
+    private void setStorageUpgrade(@Nonnull EnumFacing direction, @Nonnull ItemStack stack) {
+        setBatBoxUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.BATBOX_UPGRADE);
+        setCESUUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.CESU_UPGRADE);
+        setMFEUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MFE_UPGRADE);
+        setMFSUUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MFSU_UPGRADE);
+    }
+
+    /**
+     * Applies exactly one transformer filter item to a side, or clears transformer filters when the stack is empty.
+     */
+    private void setTransformerUpgrade(@Nonnull EnumFacing direction, @Nonnull ItemStack stack) {
+        setLvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER);
+        setMvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_TRANSFORMER_FILTER);
+        setHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.HV_TRANSFORMER_FILTER);
+        setEvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.EV_TRANSFORMER_FILTER);
+        setLvMvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_MV_TRANSFORMER_FILTER);
+        setMvHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_HV_TRANSFORMER_FILTER);
+        setHvEvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.HV_EV_TRANSFORMER_FILTER);
+        setMvHvEvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_HV_EV_TRANSFORMER_FILTER);
+        setLvMvHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER);
+        setLvMvHvEvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_MV_HV_EV_TRANSFORMER_FILTER);
     }
 
     /**
@@ -1203,24 +1273,7 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
      */
     @Override
     public boolean isFilterUpgradeAccepted(@Nonnull ItemStack stack, boolean isInput) {
-        if (isInput) {
-            // Insert-side filter slot accepts the storage upgrades.
-            return stack.getItem() == EUConduitMod.BATBOX_UPGRADE
-                || stack.getItem() == EUConduitMod.CESU_UPGRADE
-                || stack.getItem() == EUConduitMod.MFE_UPGRADE
-                || stack.getItem() == EUConduitMod.MFSU_UPGRADE;
-        }
-        // Extract-side filter slot accepts the transformer filters.
-        return stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.MV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.HV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.EV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.LV_MV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.MV_HV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.HV_EV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.MV_HV_EV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.LV_MV_HV_EV_TRANSFORMER_FILTER;
+        return isStorageUpgrade(stack) || isTransformerUpgrade(stack);
     }
 
     /**
@@ -1228,7 +1281,8 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
      */
     private void enforceOutputVoltageSafety() {
         for (EnumFacing dir : EnumFacing.VALUES) {
-            if (getConnectionMode(dir).acceptsOutput() && getRedstoneMode(dir) != RedstoneControlMode.NEVER && isTransferUnsafeForMachine(dir)) {
+            if (hasOutputVoltageUpgrade(dir) && getConnectionMode(dir).acceptsOutput() && getRedstoneMode(dir) != RedstoneControlMode.NEVER
+                    && isTransferUnsafeForMachine(dir)) {
                 setRedstoneMode(dir, RedstoneControlMode.NEVER);
             }
         }
@@ -1242,7 +1296,8 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             return;
         }
         updateMachineVoltageCache(direction);
-        if (getConnectionMode(direction).acceptsOutput() && getRedstoneMode(direction) != RedstoneControlMode.NEVER && isTransferUnsafeForMachine(direction)) {
+        if (hasOutputVoltageUpgrade(direction) && getConnectionMode(direction).acceptsOutput() && getRedstoneMode(direction) != RedstoneControlMode.NEVER
+                && isTransferUnsafeForMachine(direction)) {
             setRedstoneMode(direction, RedstoneControlMode.NEVER);
         }
     }
