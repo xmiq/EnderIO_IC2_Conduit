@@ -546,9 +546,6 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
         if (EnergyNet.instance == null || getTotalBufferFreeCapacity() <= 0D) {
             return;
         }
-        if (hasDemandingUnbufferedOutput()) {
-            return;
-        }
         if (network != null) {
             for (EUConduit conduit : network.getConduits()) {
                 chargeBuffersFromLocalSources(conduit);
@@ -562,34 +559,44 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
     }
 
     /**
-     * Returns true when a non-buffer output should receive EU through IC2's normal conductor path.
+     * Pulls EU from IC2 sources connected to this conduit network into output sides without storage upgrades.
      */
-    private boolean hasDemandingUnbufferedOutput() {
+    private void transferEnergyToUnbufferedSinks() {
+        if (EnergyNet.instance == null) {
+            return;
+        }
         if (network != null) {
             for (EUConduit conduit : network.getConduits()) {
-                if (conduit.hasLocalDemandingUnbufferedOutput()) {
-                    return true;
-                }
+                transferEnergyFromLocalSourcesToUnbufferedSinks(conduit);
             }
-            return false;
+        } else {
+            transferEnergyFromLocalSourcesToUnbufferedSinks(this);
         }
-        return hasLocalDemandingUnbufferedOutput();
     }
 
     /**
-     * Checks directly attached output sides that do not have a storage upgrade.
+     * Pulls EU from sources directly attached to one conduit block and offers it to unbuffered output sides.
      */
-    private boolean hasLocalDemandingUnbufferedOutput() {
+    private void transferEnergyFromLocalSourcesToUnbufferedSinks(@Nonnull EUConduit sourceConduit) {
         for (EnumFacing dir : EnumFacing.VALUES) {
-            if (getStorageTier(dir) > 0 || !getConnectionMode(dir).acceptsOutput() || !isRedstoneEnabled(dir)) {
+            if (!sourceConduit.getConnectionMode(dir).acceptsInput() || !sourceConduit.isRedstoneEnabled(dir)) {
                 continue;
             }
-            IEnergySink sink = getConnectedEnergySink(dir);
-            if (sink != null && sink.acceptsEnergyFrom(this, dir.getOpposite()) && sink.getDemandedEnergy() > 0D) {
-                return true;
+            IEnergySource source = sourceConduit.getConnectedEnergySource(dir);
+            if (source == null || !source.emitsEnergyTo(sourceConduit, dir.getOpposite())) {
+                continue;
+            }
+            double offered = source.getOfferedEnergy();
+            if (offered <= 0D) {
+                continue;
+            }
+            double sourceVoltage = EnergyNet.instance.getPowerFromTier(source.getSourceTier());
+            double remaining = offerEnergyToUnbufferedSinks(sourceConduit, dir, offered, sourceVoltage);
+            double accepted = offered - remaining;
+            if (accepted > 0D) {
+                source.drawEnergy(accepted);
             }
         }
-        return false;
     }
 
     /**
@@ -614,6 +621,57 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
                 source.drawEnergy(accepted);
             }
         }
+    }
+
+    /**
+     * Offers source EU to all unbuffered output sides in this conduit network.
+     */
+    private double offerEnergyToUnbufferedSinks(@Nonnull EUConduit sourceConduit, @Nonnull EnumFacing sourceDirection, double amount, double sourceVoltage) {
+        double remaining = amount;
+        if (network != null) {
+            for (EUConduit conduit : network.getConduits()) {
+                remaining = conduit.offerEnergyToLocalUnbufferedSinks(sourceConduit, sourceDirection, remaining, sourceVoltage);
+                if (remaining <= 0D) {
+                    return 0D;
+                }
+            }
+            return remaining;
+        }
+        return offerEnergyToLocalUnbufferedSinks(sourceConduit, sourceDirection, remaining, sourceVoltage);
+    }
+
+    /**
+     * Offers source EU to output sides on this conduit that do not have storage upgrades.
+     */
+    private double offerEnergyToLocalUnbufferedSinks(@Nonnull EUConduit sourceConduit, @Nonnull EnumFacing sourceDirection, double amount, double sourceVoltage) {
+        double remaining = amount;
+        for (EnumFacing dir : EnumFacing.VALUES) {
+            if (remaining <= 0D) {
+                return 0D;
+            }
+            if (this == sourceConduit && dir == sourceDirection) {
+                continue;
+            }
+            if (getStorageTier(dir) > 0 || !getConnectionMode(dir).acceptsOutput() || !isRedstoneEnabled(dir)) {
+                continue;
+            }
+            IEnergySink sink = getConnectedEnergySink(dir);
+            if (sink == null || !sink.acceptsEnergyFrom(this, dir.getOpposite())) {
+                continue;
+            }
+            double voltage = getOutputVoltageForDirection(dir, sourceVoltage);
+            double demand = sink.getDemandedEnergy();
+            if (voltage <= 0D || demand <= 0D) {
+                continue;
+            }
+            double amountToInject = Math.min(remaining, Math.min(demand, voltage));
+            double rejected = sink.injectEnergy(dir.getOpposite(), amountToInject, voltage);
+            double accepted = amountToInject - rejected;
+            if (accepted > 0D) {
+                remaining -= accepted;
+            }
+        }
+        return remaining;
     }
 
     /**
@@ -1821,6 +1879,7 @@ public class EUConduit extends AbstractConduit implements IEUConduit, ILocatable
             addedToEnergyNet = true;
         }
         if (!world.isRemote && addedToEnergyNet) {
+            transferEnergyToUnbufferedSinks();
             chargeBuffersFromConnectedSources();
             dischargeBuffersToAttachedSinks();
             updateAllVoltageCaches();
