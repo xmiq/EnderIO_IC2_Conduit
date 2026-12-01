@@ -38,6 +38,7 @@ import ic2.api.energy.tile.IEnergySink;
 import ic2.api.energy.tile.IEnergySource;
 import ic2.api.energy.tile.IEnergyTile;
 import ic2.api.info.ILocatable;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
@@ -114,6 +115,11 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
     private static final int MV_HV_EV_TRANSFORMER_UPGRADES = 1 << 11;
     private static final int LV_MV_HV_TRANSFORMER_UPGRADES = 1 << 12;
     private static final int LV_MV_HV_EV_TRANSFORMER_UPGRADES = 1 << 13;
+    private static final int STORAGE_UPGRADE_MASK = BAT_BOX_UPGRADES | CESU_UPGRADES | MFE_UPGRADES | MFSU_UPGRADES;
+    private static final int TRANSFORMER_UPGRADE_MASK = LV_TRANSFORMER_UPGRADES | MV_TRANSFORMER_UPGRADES
+        | HV_TRANSFORMER_UPGRADES | EV_TRANSFORMER_UPGRADES | LV_MV_TRANSFORMER_UPGRADES | MV_HV_TRANSFORMER_UPGRADES
+        | HV_EV_TRANSFORMER_UPGRADES | MV_HV_EV_TRANSFORMER_UPGRADES | LV_MV_HV_TRANSFORMER_UPGRADES
+        | LV_MV_HV_EV_TRANSFORMER_UPGRADES;
     private final short[] sideUpgrades = new short[EnumFacing.VALUES.length];
     // Amount of EU stored by the storage upgrade on each side.
     private final double[] bufferEnergy = new double[EnumFacing.VALUES.length];
@@ -210,15 +216,20 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
         }
         double packetVoltage = EnergyNet.instance.getPowerFromTier(Math.max(0, EnergyNet.instance.getTierFromPower(amount)));
         double remaining = offerEnergyToUnbufferedSinks(this, input, amount, packetVoltage, true);
-        if (remaining > 0D) {
+        if (remaining <= 0D) {
+            return remaining;
+        }
+        // Keep the inlet's buffers first, even if it is later in the network's conduit order.
+        if (hasStorageUpgrade()) {
             remaining = injectEnergyIntoBuffers(input, remaining, packetVoltage);
-            if (remaining > 0D && network != null) {
-                for (EUConduit conduit : network.getConduits()) {
-                    if (conduit != this) {
-                        remaining = conduit.injectEnergyIntoBuffers(input, remaining, packetVoltage);
-                        if (remaining <= 0D) {
-                            break;
-                        }
+        }
+        EUConduitNetwork currentNetwork = network;
+        if (remaining > 0D && currentNetwork != null) {
+            for (EUConduit conduit : currentNetwork.getBufferConduits(getWorldObj().getTotalWorldTime())) {
+                if (conduit != this && conduit.network == currentNetwork) {
+                    remaining = conduit.injectEnergyIntoBuffers(input, remaining, packetVoltage);
+                    if (remaining <= 0D) {
+                        break;
                     }
                 }
             }
@@ -329,17 +340,25 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
         return getNetworkSourceInfo().voltage;
     }
 
-    /**
-     * Scans every conduit in the EnderIO network and finds the strongest connected IC2 source.
-     */
+    /** Finds the strongest source without reusing the periodic endpoint snapshot. */
     SourceInfo getNetworkSourceInfo() {
+        return getNetworkSourceInfo(null);
+    }
+
+    SourceInfo getNetworkSourceInfo(@Nullable List<SourceConnection> sources) {
         if (EnergyNet.instance == null || getBundle().getBundleworld().isRemote) {
             return SourceInfo.NONE;
         }
-        SourceInfo sourceInfo = SourceInfo.NONE;
+        SourceInfo sourceInfo = new SourceInfo(0D, "");
         try {
-            sourceInfo = new SourceInfo(0D, "");
-            if (network != null) {
+            if (sources != null) {
+                // Preview includes configured inputs even when redstone is blocking the transfer.
+                for (SourceConnection connection : sources) {
+                    if (connection.conduit.network == network && connection.conduit.getConnectionMode(connection.side).acceptsInput()) {
+                        connection.conduit.updateStrongestSource(sourceInfo, connection.side, connection.source);
+                    }
+                }
+            } else if (network != null) {
                 for (EUConduit conduit : network.getConduits()) {
                     conduit.updateStrongestSource(sourceInfo);
                 }
@@ -360,13 +379,17 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
             if (getConnectionMode(dir).acceptsInput()) {
                 IEnergySource source = getConnectedEnergySource(dir);
                 if (source != null) {
-                    double voltage = EnergyNet.instance.getPowerFromTier(source.getSourceTier());
-                    if (voltage > sourceInfo.voltage) {
-                        sourceInfo.voltage = voltage;
-                        sourceInfo.name = getEnergySourceName(dir, source);
-                    }
+                    updateStrongestSource(sourceInfo, dir, source);
                 }
             }
+        }
+    }
+
+    private void updateStrongestSource(SourceInfo sourceInfo, EnumFacing dir, IEnergySource source) {
+        double voltage = EnergyNet.instance.getPowerFromTier(source.getSourceTier());
+        if (voltage > sourceInfo.voltage) {
+            sourceInfo.voltage = voltage;
+            sourceInfo.name = getEnergySourceName(dir, source);
         }
     }
 
@@ -468,6 +491,15 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
      */
     public double getBufferEnergy(@Nonnull EnumFacing direction) {
         return bufferEnergy[direction.getIndex()];
+    }
+
+    boolean hasStorageUpgrade() {
+        for (short upgrades : sideUpgrades) {
+            if ((upgrades & STORAGE_UPGRADE_MASK) != 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -654,7 +686,7 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
         }
         EUConduitNetwork currentNetwork = network;
         if (currentNetwork != null) {
-            for (ChargingSource connection : currentNetwork.getChargingSources(worldTick)) {
+            for (SourceConnection connection : currentNetwork.getSources(worldTick)) {
                 if (connection.conduit.network != currentNetwork
                         || !connection.conduit.canChargeFromSide(connection.side)) {
                     continue;
@@ -682,53 +714,54 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
     /**
      * Pulls EU from IC2 sources connected to this conduit network into output sides without storage upgrades.
      */
-    private void transferEnergyToUnbufferedSinks() {
+    private void transferEnergyToUnbufferedSinks(long worldTick) {
         if (EnergyNet.instance == null) {
             return;
         }
-        if (network != null) {
-            for (EUConduit conduit : network.getConduits()) {
-                transferEnergyFromLocalSourcesToUnbufferedSinks(conduit);
+        EUConduitNetwork currentNetwork = network;
+        if (currentNetwork != null) {
+            for (SourceConnection connection : currentNetwork.getSources(worldTick)) {
+                if (connection.conduit.network == currentNetwork && connection.conduit.canChargeFromSide(connection.side)) {
+                    transferEnergyFromSourceToUnbufferedSinks(connection.conduit, connection.side, connection.source);
+                }
             }
         } else {
-            transferEnergyFromLocalSourcesToUnbufferedSinks(this);
-        }
-    }
-
-    /**
-     * Pulls EU from sources directly attached to one conduit block and offers it to unbuffered output sides.
-     */
-    private void transferEnergyFromLocalSourcesToUnbufferedSinks(@Nonnull EUConduit sourceConduit) {
-        for (EnumFacing dir : EnumFacing.VALUES) {
-            if (!sourceConduit.getConnectionMode(dir).acceptsInput() || !sourceConduit.isRedstoneEnabled(dir)) {
-                continue;
-            }
-            IEnergySource source = sourceConduit.getConnectedEnergySource(dir);
-            if (source == null || !source.emitsEnergyTo(sourceConduit, dir.getOpposite())) {
-                continue;
-            }
-            double offered = source.getOfferedEnergy();
-            if (offered <= 0D) {
-                continue;
-            }
-            double sourceVoltage = EnergyNet.instance.getPowerFromTier(source.getSourceTier());
-            double remaining = offerEnergyToUnbufferedSinks(sourceConduit, dir, offered, sourceVoltage, false);
-            double accepted = offered - remaining;
-            if (accepted > 0D) {
-                source.drawEnergy(accepted);
+            for (EnumFacing side : EnumFacing.VALUES) {
+                if (canChargeFromSide(side)) {
+                    IEnergySource source = getConnectedEnergySource(side);
+                    if (source != null) {
+                        transferEnergyFromSourceToUnbufferedSinks(this, side, source);
+                    }
+                }
             }
         }
     }
 
+    private void transferEnergyFromSourceToUnbufferedSinks(EUConduit conduit, EnumFacing side, IEnergySource source) {
+        if (!source.emitsEnergyTo(conduit, side.getOpposite())) {
+            return;
+        }
+        double offered = source.getOfferedEnergy();
+        if (offered <= 0D) {
+            return;
+        }
+        double voltage = EnergyNet.instance.getPowerFromTier(source.getSourceTier());
+        double remaining = offerEnergyToUnbufferedSinks(conduit, side, offered, voltage, false);
+        double accepted = offered - remaining;
+        if (accepted > 0D) {
+            source.drawEnergy(accepted);
+        }
+    }
+
     /**
-     * Collects endpoints even when redstone is off, since it can change before a buffer draws power.
+     * Cache endpoint discovery only: previews include redstone-disabled inputs and transfers check live state.
      */
-    void collectChargingSources(List<ChargingSource> sources) {
+    void collectSources(List<SourceConnection> sources) {
         for (EnumFacing side : EnumFacing.VALUES) {
             if (getConnectionMode(side).acceptsInput()) {
                 IEnergySource source = getConnectedEnergySource(side);
                 if (source != null) {
-                    sources.add(new ChargingSource(this, side, source));
+                    sources.add(new SourceConnection(this, side, source));
                 }
             }
         }
@@ -756,12 +789,12 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
         return freeCapacity;
     }
 
-    static final class ChargingSource {
+    static final class SourceConnection {
         final EUConduit conduit;
         final EnumFacing side;
         final IEnergySource source;
 
-        ChargingSource(EUConduit conduit, EnumFacing side, IEnergySource source) {
+        SourceConnection(EUConduit conduit, EnumFacing side, IEnergySource source) {
             this.conduit = conduit;
             this.side = side;
             this.source = source;
@@ -1234,186 +1267,118 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
      * Enables or removes the BatBox storage upgrade flag for one side.
      */
     public void setBatBoxUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= BAT_BOX_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~BAT_BOX_UPGRADES;
-        }
-        setBufferEnergy(direction, getBufferEnergy(direction));
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, BAT_BOX_UPGRADES, enabled ? BAT_BOX_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the CESU storage upgrade flag for one side.
      */
     public void setCESUUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= CESU_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~CESU_UPGRADES;
-        }
-        setBufferEnergy(direction, getBufferEnergy(direction));
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, CESU_UPGRADES, enabled ? CESU_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the MFE storage upgrade flag for one side.
      */
     public void setMFEUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= MFE_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~MFE_UPGRADES;
-        }
-        setBufferEnergy(direction, getBufferEnergy(direction));
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, MFE_UPGRADES, enabled ? MFE_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the MFSU storage upgrade flag for one side.
      */
     public void setMFSUUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= MFSU_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~MFSU_UPGRADES;
-        }
-        setBufferEnergy(direction, getBufferEnergy(direction));
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, MFSU_UPGRADES, enabled ? MFSU_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the LV transformer filter flag for one side.
      */
     public void setLvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= LV_TRANSFORMER_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~LV_TRANSFORMER_UPGRADES;
-        }
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, LV_TRANSFORMER_UPGRADES, enabled ? LV_TRANSFORMER_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the MV transformer filter flag for one side.
      */
     public void setMvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= MV_TRANSFORMER_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~MV_TRANSFORMER_UPGRADES;
-        }
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, MV_TRANSFORMER_UPGRADES, enabled ? MV_TRANSFORMER_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the HV transformer filter flag for one side.
      */
     public void setHvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= HV_TRANSFORMER_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~HV_TRANSFORMER_UPGRADES;
-        }
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, HV_TRANSFORMER_UPGRADES, enabled ? HV_TRANSFORMER_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the EV transformer filter flag for one side.
      */
     public void setEvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= EV_TRANSFORMER_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~EV_TRANSFORMER_UPGRADES;
-        }
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, EV_TRANSFORMER_UPGRADES, enabled ? EV_TRANSFORMER_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the combined LV/MV transformer filter flag for one side.
      */
     public void setLvMvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= LV_MV_TRANSFORMER_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~LV_MV_TRANSFORMER_UPGRADES;
-        }
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, LV_MV_TRANSFORMER_UPGRADES, enabled ? LV_MV_TRANSFORMER_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the combined MV/HV transformer filter flag for one side.
      */
     public void setMvHvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= MV_HV_TRANSFORMER_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~MV_HV_TRANSFORMER_UPGRADES;
-        }
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, MV_HV_TRANSFORMER_UPGRADES, enabled ? MV_HV_TRANSFORMER_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the combined HV/EV transformer filter flag for one side.
      */
     public void setHvEvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= HV_EV_TRANSFORMER_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~HV_EV_TRANSFORMER_UPGRADES;
-        }
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, HV_EV_TRANSFORMER_UPGRADES, enabled ? HV_EV_TRANSFORMER_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the combined MV/HV/EV transformer filter flag for one side.
      */
     public void setMvHvEvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= MV_HV_EV_TRANSFORMER_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~MV_HV_EV_TRANSFORMER_UPGRADES;
-        }
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, MV_HV_EV_TRANSFORMER_UPGRADES, enabled ? MV_HV_EV_TRANSFORMER_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the combined LV/MV/HV transformer filter flag for one side.
      */
     public void setLvMvHvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= LV_MV_HV_TRANSFORMER_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~LV_MV_HV_TRANSFORMER_UPGRADES;
-        }
-        updateMachineVoltageCache(direction);
-        setClientStateDirty();
+        setUpgradeFlags(direction, LV_MV_HV_TRANSFORMER_UPGRADES, enabled ? LV_MV_HV_TRANSFORMER_UPGRADES : 0);
     }
 
     /**
      * Enables or removes the combined LV/MV/HV/EV transformer filter flag for one side.
      */
     public void setLvMvHvEvTransformerUpgrade(@Nonnull EnumFacing direction, boolean enabled) {
-        if (enabled) {
-            sideUpgrades[direction.getIndex()] |= LV_MV_HV_EV_TRANSFORMER_UPGRADES;
-        } else {
-            sideUpgrades[direction.getIndex()] &= ~LV_MV_HV_EV_TRANSFORMER_UPGRADES;
+        setUpgradeFlags(direction, LV_MV_HV_EV_TRANSFORMER_UPGRADES, enabled ? LV_MV_HV_EV_TRANSFORMER_UPGRADES : 0);
+    }
+
+    private boolean setUpgradeFlags(EnumFacing direction, int mask, int flags) {
+        int index = direction.getIndex();
+        int previous = sideUpgrades[index];
+        int updated = (previous & ~mask) | flags;
+        if (previous == updated) {
+            return false;
+        }
+        sideUpgrades[index] = (short) updated;
+        if (((previous ^ updated) & STORAGE_UPGRADE_MASK) != 0) {
+            // Clamp against the final capacity, not an intermediate state with no storage installed.
+            setBufferEnergy(direction, bufferEnergy[index]);
+            if (network != null) {
+                network.invalidateStorageCaches();
+            }
         }
         updateMachineVoltageCache(direction);
         setClientStateDirty();
+        return true;
     }
 
     /**
@@ -1488,71 +1453,42 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
      */
     @Override
     public void setFilterStack(int filterIndex, EnumFacing direction, @Nonnull ItemStack stack) {
-        int previous = sideUpgrades[direction.getIndex()];
-        boolean storage = !stack.isEmpty() && isStorageUpgrade(stack);
-        boolean transformer = !stack.isEmpty() && isTransformerUpgrade(stack);
-        if (storage || (!transformer && filterIndex == ENERGY_UPGRADE_SLOT)) {
-            setStorageUpgrade(direction, stack);
-        } else if (transformer || filterIndex == TRANSFORMER_UPGRADE_SLOT) {
-            setTransformerUpgrade(direction, stack);
+        int flags = getUpgradeFlag(stack);
+        int mask;
+        if ((flags & STORAGE_UPGRADE_MASK) != 0 || (flags == 0 && filterIndex == ENERGY_UPGRADE_SLOT)) {
+            mask = STORAGE_UPGRADE_MASK;
+        } else if (flags != 0 || filterIndex == TRANSFORMER_UPGRADE_SLOT) {
+            mask = TRANSFORMER_UPGRADE_MASK;
+        } else {
+            return;
         }
+        boolean changed = setUpgradeFlags(direction, mask, flags);
         // A newly installed adapter gets one guarded retry even with no detected source voltage.
-        if ((storage || transformer) && previous != sideUpgrades[direction.getIndex()]
-                && !getBundle().getBundleworld().isRemote) {
+        if (changed && flags != 0 && !getBundle().getBundleworld().isRemote) {
             retryVoltageTrip(direction);
         }
     }
 
-    /**
-     * Returns true when the stack is one of the storage upgrade items.
-     */
-    private boolean isStorageUpgrade(@Nonnull ItemStack stack) {
-        return stack.getItem() == EUConduitMod.BATBOX_UPGRADE
-            || stack.getItem() == EUConduitMod.CESU_UPGRADE
-            || stack.getItem() == EUConduitMod.MFE_UPGRADE
-            || stack.getItem() == EUConduitMod.MFSU_UPGRADE;
-    }
-
-    /**
-     * Returns true when the stack is one of the transformer filter items.
-     */
-    private boolean isTransformerUpgrade(@Nonnull ItemStack stack) {
-        return stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.MV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.HV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.EV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.LV_MV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.MV_HV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.HV_EV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.MV_HV_EV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER
-            || stack.getItem() == EUConduitMod.LV_MV_HV_EV_TRANSFORMER_FILTER;
-    }
-
-    /**
-     * Applies exactly one storage upgrade item to a side, or clears storage when the stack is empty.
-     */
-    private void setStorageUpgrade(@Nonnull EnumFacing direction, @Nonnull ItemStack stack) {
-        setBatBoxUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.BATBOX_UPGRADE);
-        setCESUUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.CESU_UPGRADE);
-        setMFEUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MFE_UPGRADE);
-        setMFSUUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MFSU_UPGRADE);
-    }
-
-    /**
-     * Applies exactly one transformer filter item to a side, or clears transformer filters when the stack is empty.
-     */
-    private void setTransformerUpgrade(@Nonnull EnumFacing direction, @Nonnull ItemStack stack) {
-        setLvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_TRANSFORMER_FILTER);
-        setMvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_TRANSFORMER_FILTER);
-        setHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.HV_TRANSFORMER_FILTER);
-        setEvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.EV_TRANSFORMER_FILTER);
-        setLvMvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_MV_TRANSFORMER_FILTER);
-        setMvHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_HV_TRANSFORMER_FILTER);
-        setHvEvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.HV_EV_TRANSFORMER_FILTER);
-        setMvHvEvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.MV_HV_EV_TRANSFORMER_FILTER);
-        setLvMvHvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER);
-        setLvMvHvEvTransformerUpgrade(direction, !stack.isEmpty() && stack.getItem() == EUConduitMod.LV_MV_HV_EV_TRANSFORMER_FILTER);
+    private static int getUpgradeFlag(ItemStack stack) {
+        if (stack.isEmpty()) {
+            return 0;
+        }
+        Item item = stack.getItem();
+        if (item == EUConduitMod.BATBOX_UPGRADE) return BAT_BOX_UPGRADES;
+        if (item == EUConduitMod.CESU_UPGRADE) return CESU_UPGRADES;
+        if (item == EUConduitMod.MFE_UPGRADE) return MFE_UPGRADES;
+        if (item == EUConduitMod.MFSU_UPGRADE) return MFSU_UPGRADES;
+        if (item == EUConduitMod.LV_TRANSFORMER_FILTER) return LV_TRANSFORMER_UPGRADES;
+        if (item == EUConduitMod.MV_TRANSFORMER_FILTER) return MV_TRANSFORMER_UPGRADES;
+        if (item == EUConduitMod.HV_TRANSFORMER_FILTER) return HV_TRANSFORMER_UPGRADES;
+        if (item == EUConduitMod.EV_TRANSFORMER_FILTER) return EV_TRANSFORMER_UPGRADES;
+        if (item == EUConduitMod.LV_MV_TRANSFORMER_FILTER) return LV_MV_TRANSFORMER_UPGRADES;
+        if (item == EUConduitMod.MV_HV_TRANSFORMER_FILTER) return MV_HV_TRANSFORMER_UPGRADES;
+        if (item == EUConduitMod.HV_EV_TRANSFORMER_FILTER) return HV_EV_TRANSFORMER_UPGRADES;
+        if (item == EUConduitMod.MV_HV_EV_TRANSFORMER_FILTER) return MV_HV_EV_TRANSFORMER_UPGRADES;
+        if (item == EUConduitMod.LV_MV_HV_TRANSFORMER_FILTER) return LV_MV_HV_TRANSFORMER_UPGRADES;
+        if (item == EUConduitMod.LV_MV_HV_EV_TRANSFORMER_FILTER) return LV_MV_HV_EV_TRANSFORMER_UPGRADES;
+        return 0;
     }
 
     /**
@@ -1572,11 +1508,11 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
     }
 
     /**
-     * Allows only storage upgrades in insert and transformer filters in extract.
+     * EnderIO can query either slot; the item determines which upgrade flags to update.
      */
     @Override
     public boolean isFilterUpgradeAccepted(@Nonnull ItemStack stack, boolean isInput) {
-        return isStorageUpgrade(stack) || isTransformerUpgrade(stack);
+        return getUpgradeFlag(stack) != 0;
     }
 
     /**
@@ -1782,6 +1718,9 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
         ConnectionMode previous = getConnectionMode(dir);
         super.setConnectionMode(dir, mode);
         if (previous != getConnectionMode(dir)) {
+            if (network != null) {
+                network.invalidateConnections();
+            }
             reloadEnergyNet();
         }
     }
@@ -2035,7 +1974,11 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
      */
     @Override
     public boolean setNetwork(@Nonnull IConduitNetwork<?, ?> network) {
-        this.network = (EUConduitNetwork) network;
+        if (this.network != network) {
+            clearNetwork();
+            this.network = (EUConduitNetwork) network;
+            this.network.invalidateConnections();
+        }
         return super.setNetwork(network);
     }
 
@@ -2044,7 +1987,10 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
      */
     @Override
     public void clearNetwork() {
-        network = null;
+        if (network != null) {
+            network.invalidateConnections();
+            network = null;
+        }
     }
 
     /**
@@ -2186,7 +2132,7 @@ public class EUConduit extends AbstractConduit implements IEUConduit, IEnergySin
         if (!world.isRemote && addedToEnergyNet) {
             long worldTick = world.getTotalWorldTime();
             if (network == null || network.claimUnbufferedTransfer(worldTick)) {
-                transferEnergyToUnbufferedSinks();
+                transferEnergyToUnbufferedSinks(worldTick);
             }
             chargeBuffersFromConnectedSources(worldTick);
             dischargeBuffersToAttachedSinks();

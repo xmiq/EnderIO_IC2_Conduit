@@ -35,7 +35,7 @@ public class EUConduitPanel extends BaseSettingsPanel {
      * Builds the EU conduit settings tab for one external conduit connection.
      */
     public EUConduitPanel(@Nonnull IGuiExternalConnection gui, @Nonnull IClientConduit conduit) {
-        super(EUConduitIcon.PANEL, "enderio.eu_conduit.name", gui, conduit, "eu_upgrade_settings");
+        super(EUConduitIcon.PANEL, "enderio.eu_conduit.name", gui, conduit, "filter_settings");
         this.conduit = (EUConduit) conduit;
         redstoneButton = new RedstoneModeButton<>(gui, ID_REDSTONE_BUTTON, rightColumn, customTop, new RedstoneModeModel());
         warningButton = new PassiveIconButton(gui, ID_WARNING_BUTTON, rightColumn + 20, customTop, EUConduitIcon.STATUS_UNKNOWN);

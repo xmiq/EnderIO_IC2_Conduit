@@ -3,11 +3,13 @@ package com.xmiq.enderioic2conduit;
 import java.io.IOException;
 import java.text.DecimalFormat;
 import java.util.Arrays;
+import java.util.List;
 
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.nbt.NBTTagCompound;
@@ -25,7 +27,7 @@ final class GuiVoltagePanel extends GuiScreen {
 
     private final BlockPos origin;
     private final boolean portable;
-    private NBTTagList rows;
+    private VoltageRow[] rows;
     private boolean connected;
     private int selected = -1;
     private int offset;
@@ -57,17 +59,17 @@ final class GuiVoltagePanel extends GuiScreen {
     }
 
     private void updateReport(NBTTagCompound report) {
-        NBTTagCompound previous = selectedRow();
-        rows = report.getTagList("Rows", 10);
+        VoltageRow previous = selectedRow();
+        NBTTagList tags = report.getTagList("Rows", 10);
+        rows = new VoltageRow[tags.tagCount()];
         connected = report.getBoolean("Connected");
-        selected = rows.tagCount() == 0 ? -1 : 0;
-        if (previous != null) {
-            for (int i = 0; i < rows.tagCount(); i++) {
-                NBTTagCompound row = rows.getCompoundTagAt(i);
-                if (row.getLong("Pos") == previous.getLong("Pos") && row.getByte("Side") == previous.getByte("Side")) {
-                    selected = i;
-                    break;
-                }
+        selected = rows.length == 0 ? -1 : 0;
+        for (int i = 0; i < rows.length; i++) {
+            VoltageRow row = new VoltageRow(tags.getCompoundTagAt(i), voltageFormat);
+            rows[i] = row;
+            if (previous != null && row.side == previous.side && row.target.equals(previous.target)) {
+                selected = i;
+                previous = null;
             }
         }
         scroll(0);
@@ -86,37 +88,39 @@ final class GuiVoltagePanel extends GuiScreen {
         buttonList.add(new GuiButton(PacketVoltagePanelAction.EXTRACT, left + 10 + toggleWidth, buttonY, toggleWidth, 18, ""));
         buttonList.add(new GuiButton(PacketVoltagePanelAction.REDSTONE, left + 14 + toggleWidth * 2, buttonY, toggleWidth * 2 + 4, 18, ""));
         buttonList.add(new GuiButton(PacketVoltagePanelAction.REFRESH, left + panelWidth - 64, top + 5, 58, 18, "Refresh"));
+        for (VoltageRow row : rows) {
+            row.laidOutWidth = -1;
+        }
         scroll(0);
         updateControls();
     }
 
-    private NBTTagCompound selectedRow() {
-        return selected < 0 ? null : rows.getCompoundTagAt(selected);
+    private VoltageRow selectedRow() {
+        return selected < 0 ? null : rows[selected];
     }
 
     private void updateControls() {
-        NBTTagCompound row = selectedRow();
+        VoltageRow row = selectedRow();
         for (GuiButton button : buttonList) {
             if (button.id == PacketVoltagePanelAction.REFRESH) {
                 continue;
             }
             button.enabled = row != null;
             if (button.id == PacketVoltagePanelAction.INSERT) {
-                button.displayString = row != null && row.getBoolean("Insert") ? "Insert: On" : "Insert: Off";
+                button.displayString = row != null && row.insert ? "Insert: On" : "Insert: Off";
             } else if (button.id == PacketVoltagePanelAction.EXTRACT) {
-                button.displayString = row != null && row.getBoolean("Extract") ? "Extract: On" : "Extract: Off";
+                button.displayString = row != null && row.extract ? "Extract: On" : "Extract: Off";
             } else {
-                button.displayString = row == null ? "Redstone" : row.getBoolean("Trip")
-                    ? "Retry (voltage trip)" : REDSTONE_MODES[row.getByte("Mode")];
+                button.displayString = row == null ? "Redstone" : row.tripped ? "Retry (voltage trip)" : row.mode;
             }
         }
     }
 
     @Override
     protected void actionPerformed(GuiButton button) {
-        NBTTagCompound row = selectedRow();
-        BlockPos target = row == null ? origin : BlockPos.fromLong(row.getLong("Pos"));
-        int side = row == null ? 0 : row.getByte("Side");
+        VoltageRow row = selectedRow();
+        BlockPos target = row == null ? origin : row.target;
+        int side = row == null ? 0 : row.side;
         EUConduitMod.NETWORK.sendToServer(new PacketVoltagePanelAction(origin, portable, target, side, button.id));
     }
 
@@ -131,7 +135,7 @@ final class GuiVoltagePanel extends GuiScreen {
         int rowY = y - top - 28;
         if (button == 0 && x >= left + 6 && x < left + panelWidth - 6 && rowY >= 0 && rowY < visibleRows * ROW_HEIGHT) {
             int clicked = offset + rowY / ROW_HEIGHT;
-            if (clicked < rows.tagCount()) {
+            if (clicked < rows.length) {
                 selected = clicked;
                 updateControls();
             }
@@ -145,7 +149,7 @@ final class GuiVoltagePanel extends GuiScreen {
     }
 
     private void scroll(int delta) {
-        offset = Math.max(0, Math.min(rows.tagCount() - visibleRows, offset + delta));
+        offset = Math.max(0, Math.min(rows.length - visibleRows, offset + delta));
     }
 
     @Override
@@ -155,42 +159,82 @@ final class GuiVoltagePanel extends GuiScreen {
         drawRect(left + 1, top + 1, left + panelWidth - 1, top + panelHeight - 1, 0xffc6c6c6);
         drawRect(left + 4, top + 4, left + panelWidth - 4, top + 24, 0xff39444a);
         fontRenderer.drawString("Network voltages", left + 9, top + 10, 0xffffff);
-        if (rows.tagCount() == 0) {
+        if (rows.length == 0) {
             fontRenderer.drawString(connected ? "No machine connections" : "EU conduit unavailable", left + 9, top + 33, 0x404040);
         }
-        for (int i = offset; i < Math.min(rows.tagCount(), offset + visibleRows); i++) {
+        for (int i = offset, end = Math.min(rows.length, offset + visibleRows); i < end; i++) {
             drawRow(i, mouseX, mouseY);
         }
         super.drawScreen(mouseX, mouseY, partialTicks);
     }
 
     private void drawRow(int index, int mouseX, int mouseY) {
-        NBTTagCompound row = rows.getCompoundTagAt(index);
+        VoltageRow row = rows[index];
+        row.layout(fontRenderer, panelWidth);
         int y = top + 28 + (index - offset) * ROW_HEIGHT;
         int right = left + panelWidth - 6;
         drawRect(left + 6, y, right, y + ROW_HEIGHT - 1, index == selected ? 0xffacd0ca : 0xffdedede);
-        String status = row.getBoolean("Trip") ? "Tripped" : row.getBoolean("Insert") || row.getBoolean("Extract")
-            ? REDSTONE_MODES[row.getByte("Mode")] : "Disabled";
-        int statusWidth = fontRenderer.getStringWidth(status);
-        int statusColor = row.getBoolean("Trip") ? 0xff912e25 : 0xff3d464a;
-        fontRenderer.drawString(status, right - statusWidth - 4, y + 3, statusColor);
-        BlockPos machine = BlockPos.fromLong(row.getLong("Pos")).offset(EnumFacing.getFront(row.getByte("Side")));
-        String label = row.getString("Name") + " (" + machine.getX() + ", " + machine.getY() + ", " + machine.getZ() + ")";
-        fontRenderer.drawString(fontRenderer.trimStringToWidth(label, panelWidth - statusWidth - 26), left + 10, y + 3, 0x202020);
-        String kind = row.getBoolean("Measured") ? (row.getBoolean("Trip") ? "Trip" : "Last") : "Est.";
-        String values = kind + "  In " + voltage(row.getDouble("In")) + "  Out " + voltage(row.getDouble("Out"))
-            + "  Limit " + voltage(row.getDouble("Limit")) + " EU/packet";
-        fontRenderer.drawString(fontRenderer.trimStringToWidth(values, panelWidth - 20), left + 10, y + 13, 0x404040);
+        int statusColor = row.tripped ? 0xff912e25 : 0xff3d464a;
+        fontRenderer.drawString(row.status, right - row.statusWidth - 4, y + 3, statusColor);
+        fontRenderer.drawString(row.visibleLabel, left + 10, y + 3, 0x202020);
+        fontRenderer.drawString(row.visibleValues, left + 10, y + 13, 0x404040);
         if (mouseX >= left + 6 && mouseX < right && mouseY >= y && mouseY < y + ROW_HEIGHT) {
-            String exact = "In " + row.getDouble("In") + "  Out " + row.getDouble("Out") + "  Limit " + row.getDouble("Limit");
-            String estimate = "Current estimated output: " + voltage(row.getDouble("EstimatedOut")) + " EU/packet";
-            drawHoveringText(row.getBoolean("Measured") ? Arrays.asList(label, values, exact, estimate)
-                : Arrays.asList(label, values), mouseX, mouseY);
+            drawHoveringText(row.tooltip, mouseX, mouseY);
         }
     }
 
-    private String voltage(double value) {
-        return value > 0D ? voltageFormat.format(value) : "-";
+    private static final class VoltageRow {
+        final BlockPos target;
+        final byte side;
+        final boolean tripped;
+        final boolean insert;
+        final boolean extract;
+        final String mode;
+        final String status;
+        final List<String> tooltip;
+        int laidOutWidth = -1;
+        int statusWidth;
+        String visibleLabel;
+        String visibleValues;
+
+        VoltageRow(NBTTagCompound tag, DecimalFormat format) {
+            target = BlockPos.fromLong(tag.getLong("Pos"));
+            side = tag.getByte("Side");
+            tripped = tag.getBoolean("Trip");
+            insert = tag.getBoolean("Insert");
+            extract = tag.getBoolean("Extract");
+            mode = REDSTONE_MODES[tag.getByte("Mode")];
+            status = tripped ? "Tripped" : insert || extract ? mode : "Disabled";
+            BlockPos machine = target.offset(EnumFacing.getFront(side));
+            String label = tag.getString("Name") + " (" + machine.getX() + ", " + machine.getY() + ", " + machine.getZ() + ")";
+            boolean measured = tag.getBoolean("Measured");
+            double input = tag.getDouble("In");
+            double output = tag.getDouble("Out");
+            double limit = tag.getDouble("Limit");
+            String kind = measured ? (tripped ? "Trip" : "Last") : "Est.";
+            String values = kind + "  In " + voltage(format, input) + "  Out " + voltage(format, output)
+                + "  Limit " + voltage(format, limit) + " EU/packet";
+            if (measured) {
+                String exact = "In " + input + "  Out " + output + "  Limit " + limit;
+                String estimate = "Current estimated output: " + voltage(format, tag.getDouble("EstimatedOut")) + " EU/packet";
+                tooltip = Arrays.asList(label, values, exact, estimate);
+            } else {
+                tooltip = Arrays.asList(label, values);
+            }
+        }
+
+        void layout(FontRenderer fontRenderer, int width) {
+            if (laidOutWidth != width) {
+                statusWidth = fontRenderer.getStringWidth(status);
+                visibleLabel = fontRenderer.trimStringToWidth(tooltip.get(0), width - statusWidth - 26);
+                visibleValues = fontRenderer.trimStringToWidth(tooltip.get(1), width - 20);
+                laidOutWidth = width;
+            }
+        }
+
+        private static String voltage(DecimalFormat format, double value) {
+            return value > 0D ? format.format(value) : "-";
+        }
     }
 
     @Override

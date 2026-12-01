@@ -12,8 +12,10 @@ public class EUConduitNetwork extends AbstractConduitNetwork<IEUConduit, EUCondu
     private double nativeDemand;
     private long sourceInfoTick = Long.MIN_VALUE;
     private EUConduit.SourceInfo sourceInfo;
-    private long chargingSourcesTick = Long.MIN_VALUE;
-    private final List<EUConduit.ChargingSource> chargingSources = new ArrayList<>();
+    private long sourcesTick = Long.MIN_VALUE;
+    private final List<EUConduit.SourceConnection> sources = new ArrayList<>();
+    private long bufferConduitsTick = Long.MIN_VALUE;
+    private final List<EUConduit> bufferConduits = new ArrayList<>();
     private long unbufferedSinksTick = Long.MIN_VALUE;
     private final List<EUConduit.UnbufferedSink> unbufferedSinks = new ArrayList<>();
 
@@ -44,22 +46,35 @@ public class EUConduitNetwork extends AbstractConduitNetwork<IEUConduit, EUCondu
     }
 
     EUConduit.SourceInfo getSourceInfoForTick(long worldTick, EUConduit conduit) {
-        if (sourceInfo == null || sourceInfoTick != worldTick) {
-            sourceInfo = conduit.getNetworkSourceInfo();
+        if (sourceInfoTick != worldTick) {
+            sourceInfo = conduit.getNetworkSourceInfo(getSources(worldTick));
             sourceInfoTick = worldTick;
         }
         return sourceInfo;
     }
 
-    List<EUConduit.ChargingSource> getChargingSources(long worldTick) {
-        if (chargingSourcesTick != worldTick) {
-            chargingSources.clear();
+    List<EUConduit.SourceConnection> getSources(long worldTick) {
+        if (sourcesTick != worldTick) {
+            sources.clear();
             for (EUConduit conduit : getConduits()) {
-                conduit.collectChargingSources(chargingSources);
+                conduit.collectSources(sources);
             }
-            chargingSourcesTick = worldTick;
+            sourcesTick = worldTick;
         }
-        return chargingSources;
+        return sources;
+    }
+
+    List<EUConduit> getBufferConduits(long worldTick) {
+        if (bufferConduitsTick != worldTick) {
+            bufferConduits.clear();
+            for (EUConduit conduit : getConduits()) {
+                if (conduit.hasStorageUpgrade()) {
+                    bufferConduits.add(conduit);
+                }
+            }
+            bufferConduitsTick = worldTick;
+        }
+        return bufferConduits;
     }
 
     List<EUConduit.UnbufferedSink> getUnbufferedSinks(long worldTick) {
@@ -71,5 +86,17 @@ public class EUConduitNetwork extends AbstractConduitNetwork<IEUConduit, EUCondu
             unbufferedSinksTick = worldTick;
         }
         return unbufferedSinks;
+    }
+
+    void invalidateStorageCaches() {
+        bufferConduitsTick = Long.MIN_VALUE;
+        unbufferedSinksTick = Long.MIN_VALUE;
+        nativeDemandTick = Long.MIN_VALUE;
+    }
+
+    void invalidateConnections() {
+        sourcesTick = Long.MIN_VALUE;
+        sourceInfoTick = Long.MIN_VALUE;
+        invalidateStorageCaches();
     }
 }

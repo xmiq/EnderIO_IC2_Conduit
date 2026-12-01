@@ -37,7 +37,7 @@ public class EUConduitMod {
     // Forge mod ID used in registries, resource paths, model paths, and language keys.
     public static final String MODID = "euconduitmod";
     // Human-readable mod name shown by Forge.
-    public static final String NAME = "EU Conduit Mod";
+    public static final String NAME = "Ender IO IC2 Conduits";
     // Mod version shown by Forge.
     public static final String VERSION = "1.0";
 
