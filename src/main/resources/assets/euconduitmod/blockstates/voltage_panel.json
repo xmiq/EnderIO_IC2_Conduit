@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": {"model": "euconduitmod:voltage_panel"},
+    "facing=east": {"model": "euconduitmod:voltage_panel", "y": 90},
+    "facing=south": {"model": "euconduitmod:voltage_panel", "y": 180},
+    "facing=west": {"model": "euconduitmod:voltage_panel", "y": 270}
+  }
+}

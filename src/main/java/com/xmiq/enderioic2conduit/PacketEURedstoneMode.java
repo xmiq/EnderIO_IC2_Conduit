@@ -52,7 +52,7 @@ public class PacketEURedstoneMode implements IMessage {
                     if (conduit instanceof EUConduit) {
                         EUConduit euConduit = (EUConduit) conduit;
                         euConduit.setRedstoneMode(message.dir, message.mode);
-                        euConduit.refreshAndEnforceOutputSafety(message.dir);
+                        euConduit.updateMachineVoltageCache(message.dir);
                     }
                 }
             });

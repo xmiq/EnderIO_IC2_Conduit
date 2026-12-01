@@ -1,0 +1,94 @@
+{
+  "parent": "block/block",
+  "textures": {
+    "particle": "minecraft:blocks/concrete_gray",
+    "frame": "minecraft:blocks/concrete_gray",
+    "rim": "minecraft:blocks/concrete_cyan",
+    "screen": "minecraft:blocks/concrete_black",
+    "signal": "minecraft:blocks/concrete_light_blue",
+    "status": "minecraft:blocks/concrete_lime",
+    "button": "minecraft:blocks/concrete_light_gray",
+    "alert": "minecraft:blocks/concrete_orange"
+  },
+  "display": {
+    "gui": {
+      "rotation": [
+        15,
+        -20,
+        -7
+      ],
+      "scale": [
+        1.06,
+        1.06,
+        1.06
+      ]
+    },
+    "ground": {
+      "translation": [
+        0,
+        2,
+        0
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    "fixed": {
+      "scale": [
+        1,
+        1,
+        1
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        -24,
+        8
+      ],
+      "translation": [
+        0,
+        3,
+        0
+      ],
+      "scale": [
+        0.75,
+        0.75,
+        0.75
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        60,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        3,
+        1
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.6
+      ]
+    }
+  },
+  "elements": [
+    {"from":[2,2,6],"to":[14,13,9],"faces":{"north":{"texture":"#frame"},"south":{"texture":"#frame"},"west":{"texture":"#frame"},"east":{"texture":"#frame"},"up":{"texture":"#frame"},"down":{"texture":"#frame"}}},
+    {"from":[2.5,2.5,9],"to":[13.5,12.5,9.5],"faces":{"north":{"texture":"#rim"},"south":{"texture":"#rim"},"west":{"texture":"#rim"},"east":{"texture":"#rim"},"up":{"texture":"#rim"},"down":{"texture":"#rim"}}},
+    {"from":[3.5,4.5,9.5],"to":[12.5,11.5,9.75],"faces":{"north":{"texture":"#screen"},"south":{"texture":"#screen"},"west":{"texture":"#screen"},"east":{"texture":"#screen"},"up":{"texture":"#screen"},"down":{"texture":"#screen"}}},
+    {"from":[4.5,6,9.75],"to":[5.75,7.25,10],"faces":{"north":{"texture":"#signal"},"south":{"texture":"#signal"},"west":{"texture":"#signal"},"east":{"texture":"#signal"},"up":{"texture":"#signal"},"down":{"texture":"#signal"}}},
+    {"from":[6.5,6,9.75],"to":[7.75,8.5,10],"faces":{"north":{"texture":"#signal"},"south":{"texture":"#signal"},"west":{"texture":"#signal"},"east":{"texture":"#signal"},"up":{"texture":"#signal"},"down":{"texture":"#signal"}}},
+    {"from":[8.5,6,9.75],"to":[9.75,9.75,10],"faces":{"north":{"texture":"#signal"},"south":{"texture":"#signal"},"west":{"texture":"#signal"},"east":{"texture":"#signal"},"up":{"texture":"#signal"},"down":{"texture":"#signal"}}},
+    {"from":[10.5,6,9.75],"to":[11.5,7.25,10],"faces":{"north":{"texture":"#status"},"south":{"texture":"#status"},"west":{"texture":"#status"},"east":{"texture":"#status"},"up":{"texture":"#status"},"down":{"texture":"#status"}}},
+    {"from":[10.5,9.75,9.75],"to":[11.5,10.5,10],"faces":{"north":{"texture":"#alert"},"south":{"texture":"#alert"},"west":{"texture":"#alert"},"east":{"texture":"#alert"},"up":{"texture":"#alert"},"down":{"texture":"#alert"}}},
+    {"from":[6.5,3,9.5],"to":[9.5,4,9.8],"faces":{"north":{"texture":"#button"},"south":{"texture":"#button"},"west":{"texture":"#button"},"east":{"texture":"#button"},"up":{"texture":"#button"},"down":{"texture":"#button"}}},
+    {"from":[3,3,9.5],"to":[4.5,4,9.8],"faces":{"north":{"texture":"#status"},"south":{"texture":"#status"},"west":{"texture":"#status"},"east":{"texture":"#status"},"up":{"texture":"#status"},"down":{"texture":"#status"}}},
+    {"from":[11,13,7],"to":[12.5,15,8.5],"faces":{"north":{"texture":"#frame"},"south":{"texture":"#frame"},"west":{"texture":"#frame"},"east":{"texture":"#frame"},"up":{"texture":"#frame"},"down":{"texture":"#frame"}}},
+    {"from":[10.75,14.75,6.75],"to":[12.75,15.75,8.75],"faces":{"north":{"texture":"#button"},"south":{"texture":"#button"},"west":{"texture":"#button"},"east":{"texture":"#button"},"up":{"texture":"#button"},"down":{"texture":"#button"}}}
+  ]
+}

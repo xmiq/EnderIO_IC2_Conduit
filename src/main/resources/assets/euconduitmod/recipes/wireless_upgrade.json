@@ -1,0 +1,12 @@
+{
+  "type": "forge:ore_shaped",
+  "pattern": ["PEP", "RMR", " C "],
+  "key": {
+    "P": {"item": "minecraft:ender_pearl"},
+    "E": {"type": "forge:ore_dict", "ore": "skullEnderResonator"},
+    "R": {"item": "minecraft:redstone"},
+    "M": {"type": "forge:ore_dict", "ore": "itemMachineChassi"},
+    "C": {"item": "enderio:item_basic_capacitor", "data": 1}
+  },
+  "result": {"item": "euconduitmod:wireless_upgrade"}
+}

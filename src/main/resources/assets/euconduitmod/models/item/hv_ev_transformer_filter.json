@@ -1,6 +1,6 @@
 {
-  "parent": "item/generated",
+  "parent": "euconduitmod:item/item_filter_upgrade",
   "textures": {
-    "layer0": "euconduitmod:items/hv_ev_transformer_filter"
+    "upgrade": "euconduitmod:items/hv_ev_transformer_filter"
   }
 }

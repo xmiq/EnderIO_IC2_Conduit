@@ -1,0 +1,8 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {"item": "euconduitmod:voltage_panel"},
+    {"item": "euconduitmod:wireless_upgrade"}
+  ],
+  "result": {"item": "euconduitmod:portable_voltage_panel"}
+}

@@ -1,0 +1,6 @@
+{
+    "parent": "enderio:item/item_conduit_base_0",
+    "textures": {
+        "all": "euconduitmod:blocks/eu_iron_cable"
+    }
+}

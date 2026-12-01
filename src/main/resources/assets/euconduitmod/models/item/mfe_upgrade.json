@@ -1,6 +1,6 @@
 {
-  "parent": "item/generated",
+  "parent": "euconduitmod:item/item_filter_upgrade",
   "textures": {
-    "layer0": "euconduitmod:items/mfe_upgrade"
+    "upgrade": "euconduitmod:items/mfe_upgrade"
   }
 }

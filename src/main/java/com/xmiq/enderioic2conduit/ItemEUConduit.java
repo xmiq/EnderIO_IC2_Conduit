@@ -28,7 +28,11 @@ import net.minecraft.world.World;
 public class ItemEUConduit extends AbstractItemConduit {
 
     public ItemEUConduit() {
-        super("eu_conduit", new ItemConduitSubtype("eu_conduit", EUConduitMod.MODID + ":eu_conduit"));
+        this("eu_conduit");
+    }
+
+    protected ItemEUConduit(@Nonnull String name) {
+        super(name, new ItemConduitSubtype(name, EUConduitMod.MODID + ":" + name));
     }
 
     public static void registerConduitType() {

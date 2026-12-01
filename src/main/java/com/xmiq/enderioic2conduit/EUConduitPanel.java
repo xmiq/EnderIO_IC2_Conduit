@@ -48,6 +48,7 @@ public class EUConduitPanel extends BaseSettingsPanel {
     @Override
     public boolean updateConduit(@Nonnull IClientConduit conduit) {
         this.conduit = (EUConduit) conduit;
+        redstoneButton.setModeRaw(RedstoneControlMode.IconHolder.getFromMode(this.conduit.getRedstoneMode(gui.getDir())));
         updateWarningTooltip();
         return super.updateConduit(conduit);
     }
@@ -132,7 +133,7 @@ public class EUConduitPanel extends BaseSettingsPanel {
      * Formats a voltage value as the text shown in the warning tooltip.
      */
     private String formatVoltage(double voltage) {
-        return Integer.toString((int) Math.round(voltage)) + " EU/t";
+        return Long.toString(Math.round(voltage)) + " EU/packet";
     }
 
     /**
@@ -159,24 +160,32 @@ public class EUConduitPanel extends BaseSettingsPanel {
      */
     private void updateWarningTooltip() {
         double machineLimit = conduit.getCachedMachineVoltageLimit(gui.getDir());
+        boolean tripped = conduit.getVoltageTrip(gui.getDir()) != null;
+        EUConduit.VoltageReading reading = conduit.getVoltageReading(gui.getDir());
+        String status = tripped ? (reading == null ? "Voltage shutoff latched"
+            : "Tripped at " + formatVoltage(reading.output) + " (limit " + formatVoltage(reading.limit) + ")")
+            : conduit.getRedstoneMode(gui.getDir()) == RedstoneControlMode.NEVER ? "Redstone mode: Never" : "No voltage shutoff";
         if (machineLimit >= 0D) {
-            warningButton.setIcon(conduit.isCachedTransferUnsafeForMachine(gui.getDir()) ? EUConduitIcon.STATUS_WARNING : EUConduitIcon.STATUS_OK);
+            warningButton.setIcon(tripped || conduit.isCachedTransferUnsafeForMachine(gui.getDir()) ? EUConduitIcon.STATUS_WARNING
+                : conduit.getCachedTransferVoltage(gui.getDir()) > 0D ? EUConduitIcon.STATUS_OK : EUConduitIcon.STATUS_UNKNOWN);
             warningButton.setToolTip(
                 "Cable Voltage",
                 "Top source: " + conduit.getCachedSourceName(gui.getDir()),
                 "Source voltage: " + formatVoltage(conduit.getCachedSourceVoltage(gui.getDir())),
-                "Output voltage: " + formatVoltage(conduit.getCachedTransferVoltage(gui.getDir())),
+                "Estimated output: " + formatVoltage(conduit.getCachedTransferVoltage(gui.getDir())),
                 "Buffer: " + formatBuffer(),
-                "Machine limit: " + formatVoltage(machineLimit));
+                "Machine limit: " + formatVoltage(machineLimit),
+                status);
         } else {
             warningButton.setIcon(EUConduitIcon.STATUS_UNKNOWN);
             warningButton.setToolTip(
                 "Cable Voltage",
                 "Top source: " + conduit.getCachedSourceName(gui.getDir()),
                 "Source voltage: " + formatVoltage(conduit.getCachedSourceVoltage(gui.getDir())),
-                "Output voltage: " + formatVoltage(conduit.getCachedTransferVoltage(gui.getDir())),
+                "Estimated output: " + formatVoltage(conduit.getCachedTransferVoltage(gui.getDir())),
                 "Buffer: " + formatBuffer(),
-                "Machine limit: none detected");
+                "Machine limit: none detected",
+                status);
         }
     }
 
