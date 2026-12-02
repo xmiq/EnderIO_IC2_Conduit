@@ -9,3 +9,7 @@ Ender IO conduits that carry IndustrialCraft 2 EU. Mix glass fibre, tin, copper,
 ## Installation
 
 Use Minecraft 1.12.2 with Forge. The build targets Forge 14.23.5.2859, Ender IO 5.3.70, EnderCore 0.5.78, and IndustrialCraft 2 2.8.222-ex112. Install those mods separately and place `enderioic2conduit-1.0.jar` in the `mods` folder on both client and server.
+
+## License
+
+The add-on's original work is [MIT licensed](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies and exclusions.
