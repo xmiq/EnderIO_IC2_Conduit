@@ -1,6 +1,7 @@
 {
-  "parent": "euconduitmod:item/item_filter_upgrade",
+  "parent": "euconduitmod:item/item_filter_combined_upgrade",
   "textures": {
-    "upgrade": "euconduitmod:items/mv_hv_transformer_filter"
+    "top_left": "ic2:blocks/wiring/transformer/mv_transformer_front",
+    "top_right": "ic2:blocks/wiring/transformer/hv_transformer_front"
   }
 }

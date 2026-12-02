@@ -7,11 +7,9 @@ relicense third-party work or separately installed dependencies.
   [EnderCore](https://www.curseforge.com/minecraft/mc-mods/endercore) are required
   separately. The add-on references some Ender IO models and textures at runtime.
 - [IndustrialCraft 2](https://www.curseforge.com/minecraft/mc-mods/industrial-craft)
-  is required separately. The IC2 HV transformer reference texture in the root
-  `assets/ic2` directory is not covered by this project's license and is not
-  included in the add-on JAR.
-- The CESU, MFE, and MFSU upgrade sprites currently in the JAR are resized IC2
-  textures and are not MIT licensed. Do not redistribute that JAR until the
-  affected artwork is replaced or cleared for redistribution.
+  is required separately. Upgrade models reference textures from the installed
+  IC2 mod. The IC2 HV transformer reference texture in the root `assets/ic2`
+  directory is not covered by this project's license and is not included in
+  the add-on JAR.
 - [Minecraft Forge](https://github.com/MinecraftForge/MinecraftForge) and
   [Gradle](https://gradle.org/) build tooling retains its own licensing.

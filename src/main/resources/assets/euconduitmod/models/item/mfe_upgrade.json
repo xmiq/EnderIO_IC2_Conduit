@@ -1,6 +1,6 @@
 {
   "parent": "euconduitmod:item/item_filter_upgrade",
   "textures": {
-    "upgrade": "euconduitmod:items/mfe_upgrade"
+    "upgrade": "ic2:blocks/wiring/storage/mfe_front"
   }
 }

@@ -11,7 +11,6 @@ import net.minecraft.util.ResourceLocation;
 public enum EUConduitIcon implements IWidgetIcon {
 
     PANEL("eu_conduit_panel.png"),
-    LV_TRANSFORMER_FILTER("lv_transformer_filter.png"),
     STATUS_UNKNOWN("eu_status_unknown.png"),
     STATUS_WARNING("eu_warning.png"),
     STATUS_OK("eu_status_ok.png");
